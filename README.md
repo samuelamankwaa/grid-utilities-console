@@ -23,7 +23,14 @@ Create a `.env` file in the project root:
 ```env
 VITE_SUPABASE_URL=https://your-project.supabase.co
 VITE_SUPABASE_ANON_KEY=your-anon-key
+VITE_APP_URL=https://grid-utilities-console-snowy.vercel.app/
 ```
+
+### Team invitation email setup
+
+In Supabase Authentication, set the Site URL to `https://grid-utilities-console-snowy.vercel.app/` and add `https://grid-utilities-console-snowy.vercel.app/?auth=confirm` to the redirect allow list. When deploying under a different public HTTPS URL, set `VITE_APP_URL` and register the corresponding URLs in Supabase. The application uses the public URL even when a supervisor sends an invitation from a local build.
+
+Enable **Confirm email** for email signups and use the **Confirm signup** template with the Supabase `{{ .ConfirmationURL }}` link. Configure a production SMTP sender so recipients outside the Supabase project team can receive confirmation emails. Send a fresh confirmation email for anyone who received a link pointing at localhost. Supabase documents the required [URL configuration](https://supabase.com/docs/guides/auth/redirect-urls) and [SMTP setup](https://supabase.com/docs/guides/auth/auth-smtp).
 
 ### 3. Installation & Run
 ```bash

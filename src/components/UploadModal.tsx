@@ -117,6 +117,13 @@ const TIMESHEET_HEADER_MAP: Record<string, string> = {
   rate: 'hourly_rate',
 };
 
+const normalizeTimesheetHeader = (header: string) => {
+  const key = header.trim().replace(/^_/, '');
+  const name = key.toLowerCase().replace(/[\s_-]+/g, ' ');
+  if (name === 'worked hours' || name === 'hours worked') return 'worked_hours_raw';
+  return TIMESHEET_HEADER_MAP[key] ?? key;
+};
+
 export const UploadModal: React.FC<UploadModalProps> = ({ onClose }) => {
   const dispatch = useDispatch<AppDispatch>();
   const { workOrders, laborRateCategories, reconciliationSummary, employeePositions } = useSelector((state: RootState) => state.db);
@@ -157,19 +164,15 @@ export const UploadModal: React.FC<UploadModalProps> = ({ onClose }) => {
         }
 
         if (uploadType === 'timesheet') {
-          const hasTypeCol = firstRow['Type'] !== undefined || firstRow['type'] !== undefined;
-          const hasHoursCol =
-            firstRow['Shift hours'] !== undefined ||
-            firstRow['shift_hours'] !== undefined ||
-            firstRow['Hours'] !== undefined;
-
-          if (!hasTypeCol && !hasHoursCol) {
+          const headers = new Set(Object.keys(firstRow).map(normalizeTimesheetHeader));
+          const hasHours = ['worked_hours_raw', 'shift_hours_raw', 'shift_hours', 'Hours'].some((header) => headers.has(header));
+          if (!headers.has('work_order_number') || !hasHours) {
             setErrorList([
               {
                 row: 0,
                 field: 'Workbook Check',
                 message:
-                  'Rejected: Please upload the All Employees Connecteam export sheet containing Type (WO#) and Shift hours columns.',
+                  'Upload the Connecteam All Employees export with a work order number and worked hours.',
               },
             ]);
             setProgress(null);
@@ -244,9 +247,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({ onClose }) => {
           }
 
           if (uploadType === 'timesheet') {
-            if (TIMESHEET_HEADER_MAP[normalizedKey]) {
-              normalizedKey = TIMESHEET_HEADER_MAP[normalizedKey];
-            }
+            normalizedKey = normalizeTimesheetHeader(key);
           }
 
           let value = row[key];
@@ -299,7 +300,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({ onClose }) => {
           const fullName = (firstName + ' ' + lastName).trim() || normalizedRow['employee_name'] || 'Field Employee';
 
           const shiftHours = parseHoursToDecimal(
-            normalizedRow['shift_hours_raw'] || normalizedRow['shift_hours'] || normalizedRow['Hours'] || 0
+            normalizedRow['worked_hours_raw'] ?? normalizedRow['shift_hours_raw'] ?? normalizedRow['shift_hours'] ?? normalizedRow['Hours']
           );
           const hourlyRate = parseFloat(normalizedRow['hourly_rate'] || normalizedRow['rate'] || 0);
 

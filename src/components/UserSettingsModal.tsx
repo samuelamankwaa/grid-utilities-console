@@ -7,6 +7,7 @@ import {
   inviteTeamMemberThunk,
   updateTeamMemberRoleThunk,
   removeTeamMemberThunk,
+  clearInviteMessage,
   generateSecureRandomPassword,
   UserRole,
 } from '../store/authSlice';
@@ -64,12 +65,12 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
   const [invitePassword, setInvitePassword] = useState('');
   const [showInvitePassword, setShowInvitePassword] = useState(false);
   const [inviteRole, setInviteRole] = useState<UserRole>('Employee');
-  const [inviteFeedback, setInviteFeedback] = useState<string | null>(null);
   const [inviteSuccessData, setInviteSuccessData] = useState<{
     email: string;
     name: string;
     role: string;
     password: string;
+    loginUrl: string;
   } | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [copiedPasswordOnly, setCopiedPasswordOnly] = useState(false);
@@ -127,7 +128,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
   const handleSendInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     setInviteEmailError('');
-    setInviteFeedback(null);
+    dispatch(clearInviteMessage());
     setInviteSuccessData(null);
 
     if (!inviteName.trim()) return;
@@ -159,8 +160,8 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
         name: inviteName.trim(),
         role: inviteRole,
         password: assignedPassword,
+        loginUrl: res.payload.loginUrl,
       });
-      setInviteFeedback(`Invitation successfully sent to ${inviteEmail.trim()}.`);
       setInviteName('');
       setInviteEmail('');
       setInvitePassword('');
@@ -170,12 +171,12 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
     }
   };
 
+  const inviteMessage = inviteSuccessData
+    ? `Welcome to Power Grid Utilities Console!\n\nYou have been invited as a ${inviteSuccessData.role}. If you received a confirmation email, confirm your email address before signing in.\n\nLogin URL: ${inviteSuccessData.loginUrl}\nEmail: ${inviteSuccessData.email}\nInitial password: ${inviteSuccessData.password}\n\nPlease update your password under Settings > Password & Security.`
+    : '';
   const handleCopyCredentials = () => {
     if (!inviteSuccessData) return;
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://grid-console.app';
-    const message = `Welcome to Power Grid Utilities Console!\n\nYou have been invited to join the platform as a ${inviteSuccessData.role}.\n\nAccess Credentials:\n- Login URL: ${origin}\n- Email: ${inviteSuccessData.email}\n- Initial Password: ${inviteSuccessData.password}\n\nPlease log in and update your password under Settings > Password & Security.`;
-    
-    navigator.clipboard.writeText(message);
+    navigator.clipboard.writeText(inviteMessage);
     setCopiedInvite(true);
     setTimeout(() => setCopiedInvite(false), 3000);
   };
@@ -571,7 +572,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
                       <div>
                         <h4 className="text-xs font-bold text-emerald-950">Team Member Invitation Created!</h4>
                         <p className="text-[11px] text-emerald-700">
-                          Account created for <span className="font-semibold">{inviteSuccessData.email}</span> ({inviteSuccessData.role})
+                          {inviteSuccessMessage}
                         </p>
                       </div>
                     </div>
@@ -634,11 +635,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
                       <a
                         href={`mailto:${encodeURIComponent(inviteSuccessData.email)}?subject=${encodeURIComponent(
                           'Welcome to Power Grid Utilities - Your Access Credentials'
-                        )}&body=${encodeURIComponent(
-                          `Welcome to Power Grid Utilities Console!\n\nYou have been invited to join the platform as a ${inviteSuccessData.role}.\n\nAccess Credentials:\n- Login URL: ${
-                            typeof window !== 'undefined' ? window.location.origin : ''
-                          }\n- Email: ${inviteSuccessData.email}\n- Initial Password: ${inviteSuccessData.password}\n\nPlease log in and update your password under Settings > Password & Security.`
-                        )}`}
+                        )}&body=${encodeURIComponent(inviteMessage)}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="p-1.5 bg-emerald-100 hover:bg-emerald-200 text-emerald-800 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
@@ -652,14 +649,14 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
               )}
 
               {/* Status Banner */}
-              {!inviteSuccessData && (inviteFeedback || inviteSuccessMessage) && (
+              {!inviteSuccessData && inviteSuccessMessage && (
                 <motion.div
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-semibold flex items-center gap-2"
                 >
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>{inviteFeedback || inviteSuccessMessage}</span>
+                  <span>{inviteSuccessMessage}</span>
                 </motion.div>
               )}
 

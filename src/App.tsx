@@ -41,7 +41,7 @@ export const App: React.FC = () => {
     const t = setTimeout(() => setNotice(null), 5000);
     return () => clearTimeout(t);
   }, [notice]);
-  const { isAuthenticated, currentUser, previewRole } = useSelector((state: RootState) => state.auth);
+  const { isAuthenticated, isCheckingSession, currentUser, previewRole } = useSelector((state: RootState) => state.auth);
 
   const actualRole = currentUser?.role || 'Employee';
   const isSupervisorActual = actualRole === 'Supervisor';
@@ -54,7 +54,10 @@ export const App: React.FC = () => {
     }
   }, [dispatch, isAuthenticated]);
 
-  // If not authenticated, render clean Login Page
+  if (isCheckingSession) {
+    return <ComponentLoadingFallback label="Verifying session…" />;
+  }
+
   if (!isAuthenticated) {
     return <LoginPage />;
   }

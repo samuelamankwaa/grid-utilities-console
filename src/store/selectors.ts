@@ -1,6 +1,9 @@
 import { createSelector } from '@reduxjs/toolkit';
 import { RootState } from './store';
 import { buildLaborCalcContext } from '../utils/laborCost';
+import { parseExcelDate } from '../utils/helpers';
+import type { WorkOrder } from '../types/schemas';
+import type { FiltersState } from './filtersSlice';
 
 export const selectWorkOrders = (state: RootState) => state.db.workOrders;
 export const selectLaborEntries = (state: RootState) => state.db.laborEntries;
@@ -15,4 +18,32 @@ export const selectEmployeePositions = (state: RootState) => state.db.employeePo
 export const selectLaborCalcContext = createSelector(
   [selectWorkOrders, selectLaborRateCategories, selectEmployeePositions],
   buildLaborCalcContext
+);
+
+export const getWorkOrderCrew = (workOrder?: WorkOrder) => ({
+  generalForeman: workOrder?.general_foreman || 'Unassigned GF',
+  foreman: workOrder?.foreman || 'Unassigned Foreman',
+});
+
+export const matchesWorkOrderScope = (filters: FiltersState, workOrderNumber: string, workOrder?: WorkOrder) => {
+  const { generalForeman, foreman } = getWorkOrderCrew(workOrder);
+  return (filters.generalForeman === 'All crews' || filters.generalForeman === generalForeman)
+    && (filters.foreman.length === 0 || filters.foreman.includes(foreman))
+    && (filters.workOrderNumbers.length === 0 || filters.workOrderNumbers.includes(workOrderNumber))
+    && (filters.area === 'All areas' || filters.area === workOrder?.area);
+};
+
+export const matchesReportDates = (filters: FiltersState, date: string | null) => {
+  const { startDate, endDate } = filters;
+  if (!startDate && !endDate) return true;
+  return !!date && (!startDate || date >= startDate) && (!endDate || date <= endDate);
+};
+
+export const selectFilteredLaborEntries = createSelector(
+  [selectLaborEntries, selectLaborCalcContext, (state: RootState) => state.filters],
+  (entries, { woMap }, filters) => entries.filter((entry) => {
+    const number = entry.work_order_number.trim();
+    return matchesWorkOrderScope(filters, number, woMap.get(number))
+      && matchesReportDates(filters, parseExcelDate(entry.shift_date));
+  })
 );

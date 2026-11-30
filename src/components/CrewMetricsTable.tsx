@@ -1,14 +1,33 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { getWorkOrderReportingDate, getInvoiceDate } from '../utils/helpers';
+import { formatHours, getWorkOrderReportingDate, getInvoiceDate } from '../utils/helpers';
 import { useSelector, useDispatch } from 'react-redux';
 import { RootState, AppDispatch } from '../store/store';
 import { setFilters } from '../store/filtersSlice';
+import { getWorkOrderCrew, matchesReportDates, matchesWorkOrderScope, selectFilteredLaborEntries, selectLaborCalcContext } from '../store/selectors';
+import type { WorkOrder } from '../types/schemas';
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
+
+interface CrewMetrics {
+  key: string;
+  name: string;
+  gf?: string;
+  wos: number;
+  hours: number;
+  revenue: number;
+  expense: number;
+  margin: number;
+}
+
+const createCrewMetrics = (key: string, name: string): CrewMetrics => ({
+  key, name, wos: 0, hours: 0, revenue: 0, expense: 0, margin: 0,
+});
 
 export const CrewMetricsTable: React.FC = () => {
   const dispatch = useDispatch<AppDispatch>();
   const filters = useSelector((state: RootState) => state.filters);
   const { workOrders, invoices, dailyExpenseRate } = useSelector((state: RootState) => state.db);
+  const { woMap } = useSelector(selectLaborCalcContext);
+  const filteredLaborEntries = useSelector(selectFilteredLaborEntries);
   const { currentUser } = useSelector((state: RootState) => state.auth);
 
   const role = currentUser?.role || 'Supervisor';
@@ -22,113 +41,58 @@ export const CrewMetricsTable: React.FC = () => {
   const [pageSize, setPageSize] = useState<number>(10);
 
   const metrics = useMemo(() => {
-    const GFData: Record<string, { name: string; type: 'GF'; wos: number; complete: number; days: number; revenue: number; expense: number; margin: number; cycle: number; onTime: number; discipline: number; expired: number; doneVal: number; realization: number; renbill: number; unbilled: number; kmJob: number; prereqs: number; areas: number }> = {};
-    const FData: Record<string, { name: string; gf: string; type: 'Foreman'; wos: number; complete: number; days: number; revenue: number; expense: number; margin: number; cycle: number; onTime: number; discipline: number; expired: number; doneVal: number; realization: number; renbill: number; unbilled: number; kmJob: number; prereqs: number; areas: number }> = {};
-
-    const bookedDatesMap: Record<string, Set<string>> = {};
-    const revenueMap: Record<string, number> = {};
-    const foremanGf: Record<string, string> = {};
-
-    const ensureNodes = (gf: string, f: string) => {
-      if (!GFData[gf]) {
-        GFData[gf] = { name: gf, type: 'GF', wos: 0, complete: 0, days: 0, revenue: 0, expense: 0, margin: 0, cycle: 28, onTime: 33, discipline: 78, expired: 12, doneVal: 18000, realization: 74, renbill: 8, unbilled: 0, kmJob: 9.2, prereqs: 3.2, areas: 4 };
+    const foremen = new Map<string, CrewMetrics & { gf: string; invoiceDates: Set<string> }>();
+    const getForeman = (workOrder?: WorkOrder) => {
+      const { generalForeman, foreman } = getWorkOrderCrew(workOrder);
+      const key = JSON.stringify([generalForeman, foreman]);
+      let row = foremen.get(key);
+      if (!row) {
+        row = { ...createCrewMetrics(key, foreman), gf: generalForeman, invoiceDates: new Set() };
+        foremen.set(key, row);
       }
-      if (!FData[f]) {
-        FData[f] = { name: f, gf, type: 'Foreman', wos: 0, complete: 0, days: 0, revenue: 0, expense: 0, margin: 0, cycle: 31, onTime: 28, discipline: 82, expired: 15, doneVal: 17000, realization: 76, renbill: 10, unbilled: 0, kmJob: 8.8, prereqs: 3.1, areas: 3 };
-      }
+      return row;
     };
 
-    const woMap = new Map<string, any>();
-    workOrders.forEach((w) => {
-      if (w.work_order_number) woMap.set(String(w.work_order_number).trim(), w);
-    });
-
-    // Invoices are date-filtered by their own created date (not the work order's completion date).
-    invoices.forEach(inv => {
-      if (filters.status !== 'All statuses' && inv.status !== filters.status) return;
-      if (filters.workOrderNumbers && filters.workOrderNumbers.length > 0 && !filters.workOrderNumbers.includes(inv.work_order_number || '')) return;
-
-      const invDate = getInvoiceDate(inv);
-      if (invDate) {
-        if (filters.startDate && invDate < filters.startDate) return;
-        if (filters.endDate && invDate > filters.endDate) return;
-      } else if (filters.startDate || filters.endDate) {
-        return;
+    for (const workOrder of workOrders) {
+      if (matchesWorkOrderScope(filters, workOrder.work_order_number.trim(), workOrder)
+        && matchesReportDates(filters, getWorkOrderReportingDate(workOrder))) {
+        getForeman(workOrder).wos += 1;
       }
+    }
 
-      const wo = inv.work_order_number ? woMap.get(String(inv.work_order_number).trim()) : undefined;
-      if (wo) {
-        const f = wo.foreman;
-        if (f) {
-          foremanGf[f] = wo.general_foreman;
-          if (!bookedDatesMap[f]) bookedDatesMap[f] = new Set();
-          if (invDate) {
-            bookedDatesMap[f].add(invDate);
-          }
-          if (!revenueMap[f]) revenueMap[f] = 0;
-          revenueMap[f] += inv.total;
-        }
-      }
-    });
+    for (const invoice of invoices) {
+      if (filters.status !== 'All statuses' && invoice.status !== filters.status) continue;
+      const number = invoice.work_order_number?.trim() ?? '';
+      const workOrder = woMap.get(number);
+      const invoiceDate = getInvoiceDate(invoice);
+      if (!workOrder || !matchesWorkOrderScope(filters, number, workOrder)
+        || !matchesReportDates(filters, invoiceDate)) continue;
 
-    workOrders.forEach(wo => {
-      if (filters.workOrderNumbers && filters.workOrderNumbers.length > 0 && !filters.workOrderNumbers.includes(wo.work_order_number)) return;
-      // Order date range filters
-      if (filters.startDate || filters.endDate) {
-        const dateVal = getWorkOrderReportingDate(wo);
-        if (dateVal) {
-          if (filters.startDate && dateVal < filters.startDate) return;
-          if (filters.endDate && dateVal > filters.endDate) return;
-        } else {
-          return;
-        }
-      }
-      const gf = wo.general_foreman;
-      const f = wo.foreman;
+      const row = getForeman(workOrder);
+      row.revenue += invoice.total;
+      if (invoiceDate) row.invoiceDates.add(invoiceDate);
+    }
 
-      ensureNodes(gf, f);
+    for (const entry of filteredLaborEntries) {
+      const row = getForeman(woMap.get(entry.work_order_number.trim()));
+      row.hours += entry.shift_hours;
+    }
 
-      const gfNode = GFData[gf];
-      const fNode = FData[f];
+    const generalForemen = new Map<string, CrewMetrics>();
+    for (const row of foremen.values()) {
+      row.expense = row.invoiceDates.size * dailyExpenseRate;
+      row.margin = row.revenue - row.expense;
+      const generalForeman = generalForemen.get(row.gf) ?? createCrewMetrics(row.gf, row.gf);
+      generalForeman.wos += row.wos;
+      generalForeman.hours += row.hours;
+      generalForeman.revenue += row.revenue;
+      generalForeman.expense += row.expense;
+      generalForeman.margin += row.margin;
+      generalForemen.set(row.gf, generalForeman);
+    }
 
-      gfNode.wos++;
-      fNode.wos++;
-
-      if (wo.status === 'Ready to Bill' || wo.status === 'CTCC Completed') {
-        gfNode.complete++;
-        fNode.complete++;
-      }
-    });
-
-    // Crews with invoices in the date range still get a row (and their revenue) even when
-    // none of their work orders were completed in that range.
-    Object.keys(revenueMap).forEach((f) => ensureNodes(foremanGf[f], f));
-
-    Object.keys(FData).forEach(f => {
-      const node = FData[f];
-      const bookedDays = bookedDatesMap[f] ? bookedDatesMap[f].size : 0;
-      const rev = revenueMap[f] || 0;
-      const exp = bookedDays * dailyExpenseRate;
-
-      node.days = bookedDays;
-      node.revenue = rev;
-      node.expense = exp;
-      node.margin = rev - exp;
-
-      const gfNode = GFData[node.gf];
-      if (gfNode) {
-        gfNode.days += bookedDays;
-        gfNode.revenue += rev;
-        gfNode.expense += exp;
-        gfNode.margin += (rev - exp);
-      }
-    });
-
-    return {
-      gfs: Object.values(GFData),
-      foremen: Object.values(FData),
-    };
-  }, [workOrders, invoices, dailyExpenseRate, filters]);
+    return { gfs: [...generalForemen.values()], foremen: [...foremen.values()] };
+  }, [workOrders, invoices, filteredLaborEntries, woMap, dailyExpenseRate, filters]);
 
   const currentRows = viewMode === 'General Foreman' ? metrics.gfs : metrics.foremen;
 
@@ -146,8 +110,8 @@ export const CrewMetricsTable: React.FC = () => {
     return currentRows.slice(startIndex, endIndex);
   }, [currentRows, startIndex, endIndex]);
 
-  const handleRowClick = (row: any) => {
-    if (row.type === 'GF') {
+  const handleRowClick = (row: CrewMetrics) => {
+    if (!row.gf) {
       dispatch(setFilters({ generalForeman: row.name, foreman: [] }));
     } else {
       dispatch(setFilters({ generalForeman: row.gf, foreman: [row.name] }));
@@ -166,8 +130,8 @@ export const CrewMetricsTable: React.FC = () => {
           <h2 className="text-lg font-bold text-slate-800 my-0">Crew Performance Metrics</h2>
           <p className="text-xs text-slate-500 mt-1 font-medium">
             {isEmployee
-              ? 'Click a row to filter dashboard to that crew. Displays field productivity and booked time.'
-              : 'Click a row to filter dashboard to that crew. Money calculations run on booked days model.'}
+              ? 'Click a row to filter the dashboard to that crew. Hours come from Connecteam timesheets.'
+              : 'Click a row to filter the dashboard to that crew. Hours come from Connecteam and expenses use booked days.'}
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -211,8 +175,6 @@ export const CrewMetricsTable: React.FC = () => {
           <tr>
             <th className="py-3 px-4 font-semibold">{viewMode === 'General Foreman' ? 'General Foreman' : 'Foreman'}</th>
             <th className="py-3 px-4 font-semibold text-right">WOs</th>
-            <th className="py-3 px-4 font-semibold text-right">Complete %</th>
-            <th className="py-3 px-4 font-semibold text-right">Booked Days</th>
             <th className="py-3 px-4 font-semibold text-right">Hours Worked</th>
             {!isEmployee && <th className="py-3 px-4 font-semibold text-right">Revenue</th>}
             {!isEmployee && <th className="py-3 px-4 font-semibold text-right">Expense</th>}
@@ -222,17 +184,13 @@ export const CrewMetricsTable: React.FC = () => {
         <tbody className="divide-y divide-slate-100">
           {paginatedRows.map(row => (
             <tr
-              key={row.name}
+              key={row.key}
               onClick={() => handleRowClick(row)}
               className="border-b border-slate-100 hover:bg-slate-50 transition-colors duration-150 cursor-pointer"
             >
               <td className="py-3 px-4 font-bold text-slate-800">{row.name}</td>
               <td className="py-3 px-4 text-right font-mono">{row.wos}</td>
-              <td className="py-3 px-4 text-right font-mono text-blue-600 font-semibold">
-                {Math.round((row.complete / (row.wos || 1)) * 100)}%
-              </td>
-              <td className="py-3 px-4 text-right font-mono">{row.days || '-'}</td>
-              <td className="py-3 px-4 text-right font-mono">{row.days ? row.days * 8 + ' hrs' : '-'}</td>
+              <td className="py-3 px-4 text-right font-mono">{formatHours(row.hours)}</td>
               {!isEmployee && <td className="py-3 px-4 text-right font-mono">{formatCurrency(row.revenue)}</td>}
               {!isEmployee && <td className="py-3 px-4 text-right font-mono text-red-600">{formatCurrency(row.expense)}</td>}
               {isSupervisor && (
@@ -248,7 +206,7 @@ export const CrewMetricsTable: React.FC = () => {
           ))}
           {paginatedRows.length === 0 && (
             <tr>
-              <td colSpan={8} className="py-8 text-center text-slate-400">
+              <td colSpan={3 + (isEmployee ? 0 : 2) + (isSupervisor ? 1 : 0)} className="py-8 text-center text-slate-400">
                 No crew performance records found for current filters.
               </td>
             </tr>

@@ -31,7 +31,7 @@ export const TimesheetSummaryCards: React.FC<TimesheetSummaryCardsProps> = ({
         className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 hover:shadow-md transition-all"
       >
         <div className="flex items-center justify-between">
-          <p className="text-xs font-bold tracking-wider text-slate-400 uppercase">Total Hours</p>
+          <p className="text-xs font-bold tracking-wider text-slate-400 uppercase">Hours Worked</p>
           <Clock className="w-4 h-4 text-blue-500" />
         </div>
         <h1 className="text-3xl font-extrabold text-slate-900 my-2 font-mono">{formatHours(totalHours)}</h1>

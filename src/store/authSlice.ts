@@ -1,5 +1,7 @@
 import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
-import { supabase } from '../utils/supabaseClient';
+import type { User } from '@supabase/supabase-js';
+import { createInvitationClient, supabase } from '../utils/supabaseClient';
+import { getInvitationUrls, readEmailConfirmation } from '../utils/authLinks';
 import { validateEmailAddress } from '../utils/helpers';
 
 export type UserRole = 'Supervisor' | 'Admin' | 'Employee';
@@ -27,6 +29,7 @@ interface AuthState {
   currentUser: UserProfile | null;
   previewRole: UserRole | null; // UI-only persona preview for Supervisors; never touches currentUser or localStorage
   isAuthenticated: boolean;
+  isCheckingSession: boolean;
   isLoading: boolean;
   authError: string | null;
   teamMembers: TeamMember[];
@@ -51,60 +54,80 @@ export const generateSecureRandomPassword = (length: number = 18): string => {
   return result;
 };
 
-// Retrieve persisted session without defaulting to any hardcoded superuser
-const getSavedAuth = (): { user: UserProfile | null; team: TeamMember[] } => {
+const getSavedTeam = (): TeamMember[] => {
   try {
-    const savedUserRaw = localStorage.getItem('grid_auth_user');
-    const savedTeamRaw = localStorage.getItem('grid_team_members');
-
-    const user: UserProfile | null = savedUserRaw ? JSON.parse(savedUserRaw) : null;
-    const team: TeamMember[] = savedTeamRaw ? JSON.parse(savedTeamRaw) : [];
-
-    return { user, team };
+    return JSON.parse(localStorage.getItem('grid_team_members') ?? '[]');
   } catch {
-    return {
-      user: null,
-      team: [],
-    };
+    return [];
   }
 };
 
-const initialAuth = getSavedAuth();
-
 const initialState: AuthState = {
-  currentUser: initialAuth.user,
+  currentUser: null,
   previewRole: null,
-  isAuthenticated: !!initialAuth.user,
+  isAuthenticated: false,
+  isCheckingSession: true,
   isLoading: false,
   authError: null,
-  teamMembers: initialAuth.team,
+  teamMembers: getSavedTeam(),
   inviteSuccessMessage: null,
 };
 
-// Verify active Supabase session
-export const checkSessionThunk = createAsyncThunk('auth/checkSession', async () => {
-  try {
-    const { data } = await supabase.auth.getSession();
-    if (data?.session?.user) {
-      const u = data.session.user;
-      const userMeta = u.user_metadata || {};
-      const userRole: UserRole = (userMeta.role as UserRole) || 'Employee';
-      const user: UserProfile = {
-        id: u.id,
-        email: u.email || '',
-        name: userMeta.name || userMeta.full_name || u.email?.split('@')[0] || 'User',
-        role: userRole,
-        createdAt: u.created_at,
-        lastLogin: new Date().toISOString(),
-      };
+const toUserProfile = (user: User, fallbackEmail = ''): UserProfile => {
+  const email = user.email || fallbackEmail;
+  const metadata = user.user_metadata;
+  const role = metadata.role === 'Supervisor' || metadata.role === 'Admin' ? metadata.role : 'Employee';
+  return {
+    id: user.id,
+    email,
+    name: metadata.name || metadata.full_name || email.split('@')[0] || 'User',
+    role,
+    createdAt: user.created_at,
+    lastLogin: new Date().toISOString(),
+  };
+};
+
+export const checkSessionThunk = createAsyncThunk<UserProfile | null, void, { rejectValue: string }>(
+  'auth/checkSession',
+  async (_, { rejectWithValue }) => {
+    const callback = readEmailConfirmation(new URL(window.location.href));
+
+    try {
+      if (callback) {
+        // Remove credentials from the URL before any async work or rendering.
+        const cleanUrl = new URL(window.location.href);
+        for (const name of ['auth', 'type', 'token_hash', 'error', 'error_code', 'error_description']) {
+          cleanUrl.searchParams.delete(name);
+        }
+        cleanUrl.hash = '';
+        window.history.replaceState(window.history.state, '', cleanUrl);
+
+        if (callback.kind === 'error') return rejectWithValue(callback.message);
+
+        const { data, error } = callback.kind === 'tokenHash'
+          ? await supabase.auth.verifyOtp({ token_hash: callback.tokenHash, type: 'email' })
+          : await supabase.auth.setSession({ access_token: callback.accessToken, refresh_token: callback.refreshToken });
+        if (error || !data.session) {
+          return rejectWithValue('This confirmation link is invalid or expired. Ask a supervisor for a new invitation.');
+        }
+      } else {
+        const { data } = await supabase.auth.getSession();
+        if (!data.session) return null;
+      }
+
+      const { data, error } = await supabase.auth.getUser();
+      if (error || !data.user?.email_confirmed_at) {
+        return rejectWithValue('Your email could not be verified. Sign in again or ask a supervisor for help.');
+      }
+
+      const user = toUserProfile(data.user);
       localStorage.setItem('grid_auth_user', JSON.stringify(user));
       return user;
+    } catch {
+      return rejectWithValue('Could not verify your session. Please try signing in again.');
     }
-  } catch (e) {
-    console.warn('Session check exception:', e);
   }
-  return null;
-});
+);
 
 // Login Thunk: Authenticates exclusively through Supabase Auth
 export const loginThunk = createAsyncThunk(
@@ -122,16 +145,7 @@ export const loginThunk = createAsyncThunk(
         return rejectWithValue(error?.message || 'Invalid email or password. Please verify your credentials.');
       }
 
-      const userMeta = data.user.user_metadata || {};
-      const userRole: UserRole = (userMeta.role as UserRole) || 'Employee';
-      const user: UserProfile = {
-        id: data.user.id,
-        email: data.user.email || cleanEmail,
-        name: userMeta.name || userMeta.full_name || cleanEmail.split('@')[0],
-        role: userRole,
-        createdAt: data.user.created_at,
-        lastLogin: new Date().toISOString(),
-      };
+      const user = toUserProfile(data.user, cleanEmail);
       localStorage.setItem('grid_auth_user', JSON.stringify(user));
       return user;
     } catch (err: any) {
@@ -229,6 +243,10 @@ export const inviteTeamMemberThunk = createAsyncThunk(
     { getState, rejectWithValue }
   ) => {
     try {
+      const state = getState() as { auth: AuthState };
+      if (state.auth.currentUser?.role !== 'Supervisor') {
+        return rejectWithValue('Only supervisors can send team invitations.');
+      }
       const cleanEmail = email.trim().toLowerCase();
 
       // Strict email format validation
@@ -240,60 +258,49 @@ export const inviteTeamMemberThunk = createAsyncThunk(
       const securePassword =
         password && password.trim().length >= 6
           ? password.trim()
-          : generateSecureRandomPassword(14);
+          : generateSecureRandomPassword();
 
-      // Attempt Supabase Auth invite / sign up with password
-      try {
-        const { error: signUpError } = await supabase.auth.signUp({
-          email: cleanEmail,
-          password: securePassword,
-          options: {
-            data: {
-              name,
-              role,
-            },
-            emailRedirectTo:
-              typeof window !== 'undefined' ? `${window.location.origin}/` : undefined,
-          },
-        });
-
-        if (signUpError) {
-          // If already registered, trigger password reset flow to send secure login link
-          await supabase.auth.resetPasswordForEmail(cleanEmail, {
-            redirectTo: typeof window !== 'undefined' ? `${window.location.origin}/` : undefined,
-          });
-        }
-      } catch (e) {
-        console.warn('Supabase invite notice:', e);
+      const { loginUrl, confirmationUrl } = getInvitationUrls();
+      const { data, error } = await createInvitationClient().auth.signUp({
+        email: cleanEmail,
+        password: securePassword,
+        options: { data: { name, role }, emailRedirectTo: confirmationUrl },
+      });
+      if (error || !data.user) {
+        return rejectWithValue(error?.message || 'Supabase did not create the invitation.');
+      }
+      // Supabase may return an obfuscated user with no identities for a duplicate signup.
+      if (data.user.identities?.length === 0) {
+        return rejectWithValue('An account already exists for this email.');
       }
 
-      const memberId = `user-${Date.now()}`;
+      const memberId = data.user.id;
       const newMember: TeamMember = {
         id: memberId,
         name,
         email: cleanEmail,
         role,
-        status: 'Active',
+        status: data.user.email_confirmed_at ? 'Active' : 'Invited',
         invitedAt: new Date().toISOString().split('T')[0],
       };
 
       // Upsert to Supabase public.profiles table
       try {
-        await supabase.from('profiles').upsert({
+        const { error: profileError } = await supabase.from('profiles').upsert({
           id: memberId,
           email: cleanEmail,
           name,
           role,
           created_at: new Date().toISOString(),
-        });
+        }, { onConflict: 'email' });
+        if (profileError) console.warn('Supabase profile synchronization failed:', profileError.message);
       } catch (e) {
         console.warn('Supabase public.profiles insert notice:', e);
       }
 
-      const state = getState() as { auth: AuthState };
       const updatedTeam = [
         newMember,
-        ...state.auth.teamMembers.filter((m) => m.email.toLowerCase() !== cleanEmail),
+        ...(getState() as { auth: AuthState }).auth.teamMembers.filter((m) => m.email.toLowerCase() !== cleanEmail),
       ];
       localStorage.setItem('grid_team_members', JSON.stringify(updatedTeam));
 
@@ -301,6 +308,7 @@ export const inviteTeamMemberThunk = createAsyncThunk(
         member: newMember,
         team: updatedTeam,
         password: securePassword,
+        loginUrl,
       };
     } catch (err: any) {
       return rejectWithValue(err.message || 'Failed to send invitation');
@@ -430,12 +438,18 @@ export const authSlice = createSlice({
   },
   extraReducers: (builder) => {
     // Session Check
-    builder.addCase(checkSessionThunk.fulfilled, (state, action) => {
-      if (action.payload) {
+    builder
+      .addCase(checkSessionThunk.fulfilled, (state, action) => {
+        state.isCheckingSession = false;
         state.currentUser = action.payload;
-        state.isAuthenticated = true;
-      }
-    });
+        state.isAuthenticated = !!action.payload;
+      })
+      .addCase(checkSessionThunk.rejected, (state, action) => {
+        state.isCheckingSession = false;
+        state.currentUser = null;
+        state.isAuthenticated = false;
+        state.authError = action.payload ?? 'Could not verify your session.';
+      });
 
     // Login
     builder
@@ -469,7 +483,10 @@ export const authSlice = createSlice({
       .addCase(inviteTeamMemberThunk.fulfilled, (state, action) => {
         state.isLoading = false;
         state.teamMembers = action.payload.team;
-        state.inviteSuccessMessage = `Invitation sent to ${action.payload.member.email}. An access invitation has been dispatched.`;
+        const { email, status } = action.payload.member;
+        state.inviteSuccessMessage = status === 'Invited'
+          ? `Confirmation email sent to ${email}.`
+          : `Account created for ${email}. Supabase email confirmation is disabled.`;
       })
       .addCase(inviteTeamMemberThunk.rejected, (state, action) => {
         state.isLoading = false;

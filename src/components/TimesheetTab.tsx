@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useSelector } from 'react-redux';
 import { RootState } from '../store/store';
+import { getWorkOrderCrew, selectFilteredLaborEntries } from '../store/selectors';
 import { LaborEntry } from '../types/schemas';
 import { Clock } from 'lucide-react';
 import { useLaborCost } from '../hooks/useLaborCost';
@@ -12,6 +13,7 @@ import { TimesheetRollupModal, WorkOrderRollupData } from './Timesheet/Timesheet
 export const TimesheetTab: React.FC = () => {
   const filters = useSelector((state: RootState) => state.filters);
   const { laborEntries, laborRateCategories, invoices } = useSelector((state: RootState) => state.db);
+  const scopedLaborEntries = useSelector(selectFilteredLaborEntries);
   const { currentUser } = useSelector((state: RootState) => state.auth);
 
   // Shared calculation context: role precedence (override → crew → rate) and costs
@@ -38,30 +40,18 @@ export const TimesheetTab: React.FC = () => {
 
   // Base filtered entries (before local role filter)
   const baseFilteredEntries = useMemo(() => {
-    return laborEntries.filter((entry) => {
-      const wo = woMap.get(String(entry.work_order_number || '').trim());
-      const gf = wo?.general_foreman || 'Unassigned GF';
-      const f = wo?.foreman || 'Unassigned Foreman';
-      const area = wo?.area || '';
-
-      if (filters.generalForeman !== 'All crews' && gf !== filters.generalForeman) return false;
-      if (filters.foreman.length > 0 && !filters.foreman.includes(f)) return false;
-      if (filters.workOrderNumbers && filters.workOrderNumbers.length > 0 && !filters.workOrderNumbers.includes(entry.work_order_number)) return false;
-      if (filters.area !== 'All areas' && area !== filters.area) return false;
-      if (filters.startDate || filters.endDate) {
-        if (!entry.shift_date) return false;
-        if (filters.startDate && entry.shift_date < filters.startDate) return false;
-        if (filters.endDate && entry.shift_date > filters.endDate) return false;
-      }
-
+    const query = searchQuery.toLowerCase();
+    if (!query) return scopedLaborEntries;
+    return scopedLaborEntries.filter((entry) => {
+      const { generalForeman, foreman } = getWorkOrderCrew(woMap.get(entry.work_order_number.trim()));
       return (
-        entry.employee_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (entry.work_order_number || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-        gf.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        f.toLowerCase().includes(searchQuery.toLowerCase())
+        entry.employee_name.toLowerCase().includes(query) ||
+        entry.work_order_number.toLowerCase().includes(query) ||
+        generalForeman.toLowerCase().includes(query) ||
+        foreman.toLowerCase().includes(query)
       );
     });
-  }, [laborEntries, woMap, filters, searchQuery]);
+  }, [scopedLaborEntries, woMap, searchQuery]);
 
   // Filtered entries by role
   const filteredEntries = useMemo(() => {
@@ -261,7 +251,7 @@ export const TimesheetTab: React.FC = () => {
         uniqueHeadcount={uniqueHeadcount}
         unclassifiedCount={unclassifiedCount}
         unclassifiedHours={unclassifiedHours}
-        totalEntriesCount={laborEntries.length}
+        totalEntriesCount={filteredEntries.length}
         isEmployee={isEmployee}
       />
 
