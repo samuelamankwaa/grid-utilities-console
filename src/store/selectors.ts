@@ -43,7 +43,9 @@ export const selectFilteredLaborEntries = createSelector(
   [selectLaborEntries, selectLaborCalcContext, (state: RootState) => state.filters],
   (entries, { woMap }, filters) => entries.filter((entry) => {
     const number = entry.work_order_number.trim();
-    return matchesWorkOrderScope(filters, number, woMap.get(number))
-      && matchesReportDates(filters, parseExcelDate(entry.shift_date));
+    if (!matchesWorkOrderScope(filters, number, woMap.get(number))) return false;
+
+    const shiftDate = parseExcelDate(entry.shift_date) ?? parseExcelDate(entry.start_date);
+    return matchesReportDates(filters, shiftDate);
   })
 );

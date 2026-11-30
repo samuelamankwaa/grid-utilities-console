@@ -2,8 +2,11 @@ import { configureStore } from '@reduxjs/toolkit';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Provider } from 'react-redux';
 import { describe, expect, it } from 'vitest';
+import { selectCrewMetrics } from '../store/crewMetricsSelectors';
 import filtersReducer, { setFilters } from '../store/filtersSlice';
+import type { RootState } from '../store/store';
 import { LaborEntrySchema, WorkOrderSchema } from '../types/schemas';
+import { runSyntheticJoin } from '../utils/helpers';
 import { CrewMetricsTable } from './CrewMetricsTable';
 import TimesheetTab from './TimesheetTab';
 
@@ -52,5 +55,73 @@ describe('crew and timesheet reporting', () => {
     expect(crew).not.toContain('Complete %');
     expect(crew).not.toContain('Booked Days');
     expect(timesheets).toMatch(/>11\.75 hrs<\/h1>/);
+  });
+
+  it('recalculates every column from the same inclusive range in both crew rollups', () => {
+    const orders = [
+      { number: '10', foreman: 'Alex', gf: 'Casey', date: '2026-11-01' },
+      { number: '11', foreman: 'Alex', gf: 'Casey', date: '2026-10-31' },
+      { number: '12', foreman: 'Avery', gf: 'Casey', date: '2026-11-15' },
+      { number: '20', foreman: 'Morgan', gf: 'Taylor', date: '2026-10-01' },
+    ].map(({ number, foreman, gf, date }) => WorkOrderSchema.parse({
+      work_order_number: number, foreman, general_foreman: gf, date_work_completed: date,
+    }));
+
+    const shifts = [
+      { work_order_number: '10', shift_date: '11/1/2026', shift_hours: 7.5 },
+      { work_order_number: '11', shift_date: 'unavailable', start_date: '2026-11-15', shift_hours: 4.25 },
+      { work_order_number: '11', shift_date: '2026-11-16', shift_hours: 50 },
+      { work_order_number: '12', shift_date: '2026-11-15', shift_hours: 8 },
+    ].map((row) => LaborEntrySchema.parse({
+      ...row, employee_name: 'Field Worker', hourly_rate: 25, line_labor_cost: 0,
+    }));
+
+    const invoices = runSyntheticJoin([
+      { id: 'a', invoice_number: '1', work_order_number: '11', po_number: 'WO_20_previous', created_date: '2026-11-01', total: 10000 },
+      { id: 'b', invoice_number: '2', work_order_number: '10', created_date: '11/01/2026', total: 400.25 },
+      { id: 'c', invoice_number: '3', work_order_number: '10', created_date: '2026-11-15T23:59:59Z', total: 9000 },
+      { id: 'd', invoice_number: '4', work_order_number: '10', created_date: '2026-10-31', total: 1400 },
+      { id: 'e', invoice_number: '5', work_order_number: '10', created_date: '2026-11-16', total: 4000 },
+    ], orders);
+    const db: RootState['db'] = {
+      workOrders: orders,
+      laborEntries: shifts,
+      invoices,
+      dailyExpenseRate: 5800,
+      laborRateCategories: [],
+      employeePositions: {},
+      employeePositionsLoadError: null,
+      overrides: {},
+      reconciliationSummary: null,
+      status: 'succeeded',
+    };
+    const auth: RootState['auth'] = {
+      currentUser: { id: 'supervisor', email: 'supervisor@example.com', name: 'Supervisor', role: 'Supervisor', createdAt: '2026-11-01' },
+      previewRole: null,
+      isAuthenticated: true,
+      isCheckingSession: false,
+      isLoading: false,
+      authError: null,
+      teamMembers: [],
+      inviteSuccessMessage: null,
+    };
+    const store = configureStore({ reducer: { filters: filtersReducer, db: () => db, auth: () => auth } });
+    const metrics = () => selectCrewMetrics(store.getState());
+
+    store.dispatch(setFilters({ startDate: '2026-11-01', endDate: '2026-11-15' }));
+    expect(metrics().foremen).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'Alex', wos: 1, hours: 11.75, revenue: 19400.25, expense: 11600, margin: 7800.25 }),
+      expect.objectContaining({ name: 'Avery', wos: 1, hours: 8, revenue: 0, expense: 0, margin: 0 }),
+    ]));
+    expect(metrics().gfs).toEqual([
+      expect.objectContaining({ name: 'Casey', wos: 2, hours: 19.75, revenue: 19400.25, expense: 11600, margin: 7800.25 }),
+    ]);
+
+    store.dispatch(setFilters({ startDate: '2026-11-15', endDate: '2026-11-15' }));
+    expect(metrics().foremen).toContainEqual(
+      expect.objectContaining({ name: 'Alex', wos: 0, hours: 4.25, revenue: 9000, expense: 5800, margin: 3200 })
+    );
+    const crew = renderToStaticMarkup(<Provider store={store}><CrewMetricsTable /></Provider>);
+    expect(crew).toContain('$3,200.00');
   });
 });
