@@ -241,6 +241,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({ onClose }) => {
             else if (normalizedKey === 'Created Date' || lowerKey === 'created date' || lowerKey === 'created_date' || lowerKey === 'date') normalizedKey = 'created_date';
             else if (normalizedKey === 'Status' || lowerKey === 'status' || lowerKey === 'invoice status') normalizedKey = 'status';
             else if (normalizedKey === 'PO #' || lowerKey === 'po #' || lowerKey === 'po_number' || lowerKey === 'po number' || lowerKey === 'po') normalizedKey = 'po_number';
+            else if (['work_order_number', 'work order number', 'work order #', 'work order', 'wo #'].includes(lowerKey)) normalizedKey = 'work_order_number';
             else if (normalizedKey === 'Total' || lowerKey === 'total' || lowerKey === 'amount' || lowerKey === 'invoice total' || lowerKey === 'invoice amount' || lowerKey === 'total amount') normalizedKey = 'total';
             else if (normalizedKey === 'Unanswered Comments' || lowerKey === 'unanswered comments' || lowerKey === 'unanswered_comments') normalizedKey = 'unanswered_comments';
             else if (normalizedKey === 'Dispute Reason' || lowerKey === 'dispute reason' || lowerKey === 'dispute_reason') normalizedKey = 'dispute_reason';
@@ -253,6 +254,9 @@ export const UploadModal: React.FC<UploadModalProps> = ({ onClose }) => {
           let value = row[key];
           if (typeof value === 'string') {
             value = value.trim();
+          }
+          if (uploadType === 'invoices' && normalizedKey === 'work_order_number' && value != null) {
+            value = String(value).trim();
           }
           normalizedRow[normalizedKey] = value;
         });

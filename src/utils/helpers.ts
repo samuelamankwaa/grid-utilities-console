@@ -278,6 +278,7 @@ export const runSyntheticJoin = (
   workOrders: WorkOrder[]
 ): Invoice[] => {
   if (workOrders.length === 0) return [];
+  const workOrdersByNumber = new Map(workOrders.map((order) => [order.work_order_number.trim(), order]));
   const validInvoices = (invoices || []).filter((inv) => {
     const invNum = inv['Invoice #'] || inv.invoice_number;
     return (
@@ -294,12 +295,15 @@ export const runSyntheticJoin = (
     const po = inv['PO #'] || inv.po_number || '';
     const invoiceNumber = String(inv['Invoice #'] || inv.invoice_number || '').trim();
     const match = po.match(/WO_(\d+)_/);
-    let woNumber = match ? match[1] : null;
+    const linkedWorkOrder = String(inv.work_order_number ?? '').trim();
+    let woNumber = linkedWorkOrder || match?.[1] || null;
     let linkSource: 'native' | 'synthetic' = 'native';
 
-    let targetWO = workOrders.find((w) => w.work_order_number === woNumber);
+    let targetWO = workOrdersByNumber.get(woNumber ?? '');
 
-    if (!targetWO) {
+    // A known invoice link may arrive before its work order has been loaded.
+    // Keep that link so revenue does not get assigned to an unrelated crew.
+    if (!targetWO && !linkedWorkOrder) {
       linkSource = 'synthetic';
       // Seeded modulo hash based on PO batch number or invoice number
       const seedInput = match ? match[1] + invoiceNumber : invoiceNumber;
@@ -318,7 +322,7 @@ export const runSyntheticJoin = (
       created_date: parseExcelDate(inv['Created Date'] || inv.created_date),
       status: inv.Status || inv.status || 'Unapproved',
       po_number: po,
-      work_order_id: targetWO.id || null,
+      work_order_id: targetWO?.id || null,
       work_order_number: woNumber,
       link_source: linkSource,
       total: parseFloat(inv.Total || inv.total || '0'),
