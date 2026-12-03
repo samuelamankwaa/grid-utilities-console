@@ -12,6 +12,10 @@ const json = (body: object, status = 200) => Response.json(body, { headers, stat
 const failure = (message: string, status: number) => json({ error: message }, status);
 const isRole = (role: unknown): role is UserRole => role === 'Employee' || role === 'Admin' || role === 'Supervisor';
 const trustedRole = (user: User): UserRole => isRole(user.app_metadata.role) ? user.app_metadata.role : 'Employee';
+const normalizeEmail = (email: unknown) => typeof email === 'string' ? email.trim().toLowerCase() : '';
+const isEmail = (email: string) => email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+const isUuid = (value: unknown): value is string =>
+  typeof value === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value);
 
 function toMember(user: User): TeamMember {
   return {
@@ -38,8 +42,20 @@ function invitationUrls(appUrl: string) {
 export function createTeamDirectoryHandler(
   admin: SupabaseClient,
   mail: SupabaseClient,
+  passwordSecret: string,
   appUrl = 'https://grid-utilities-console-snowy.vercel.app/',
 ) {
+  const encoder = new TextEncoder();
+  const signingKey = crypto.subtle.importKey('raw', encoder.encode(passwordSecret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+
+  // Recreate the preview from a draft ID without accepting a password from the
+  // client or storing it. The draft produces a different password for each email.
+  const passwordFor = async (actorId: string, email: string, draftId: string) => {
+    const input = encoder.encode(JSON.stringify(['team-invitation-password', actorId, email, draftId]));
+    const signature = await crypto.subtle.sign('HMAC', await signingKey, input);
+    return 'Aa1!' + Array.from(new Uint8Array(signature, 0, 24), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  };
+
   return async (request: Request) => {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
     if (request.method !== 'POST') return failure('Method not allowed.', 405);
@@ -68,17 +84,26 @@ export function createTeamDirectoryHandler(
         return json({ members });
       }
 
+      if (body.action === 'prepareInvitation') {
+        const email = normalizeEmail(body.email);
+        if (!isEmail(email)) return failure('Enter a valid email address.', 400);
+        const id = crypto.randomUUID();
+        return json({ id, email, password: await passwordFor(actor.id, email, id) });
+      }
+
       if (body.action === 'invite') {
         const name = typeof body.name === 'string' ? body.name.trim() : '';
-        const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+        const email = normalizeEmail(body.email);
         const role = body.role;
-        if (!name || name.length > 120 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !isRole(role)) {
+        if (!name || name.length > 120 || !isEmail(email) || !isRole(role)) {
           return failure('Enter a valid name, email, and role.', 400);
         }
         if (actorRole === 'Admin' && role !== 'Employee') return failure('Admins can only invite Employees.', 403);
+        if (body.passwordDraftId !== undefined && !isUuid(body.passwordDraftId)) {
+          return failure('Generate a new initial password before sending the invitation.', 400);
+        }
         const { loginUrl, confirmationUrl } = invitationUrls(appUrl);
-        const random = crypto.getRandomValues(new Uint8Array(24));
-        const password = 'Aa1!' + Array.from(random, (byte) => byte.toString(16).padStart(2, '0')).join('');
+        const password = await passwordFor(actor.id, email, body.passwordDraftId ?? crypto.randomUUID());
 
         const { data: { user }, error } = await admin.auth.admin.createUser({
           email, password, email_confirm: false,
@@ -111,7 +136,7 @@ export function createTeamDirectoryHandler(
       }
 
       if (body.action !== 'remove' && body.action !== 'updateRole') return failure('Unknown team directory action.', 400);
-      if (typeof body.memberId !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(body.memberId)) {
+      if (!isUuid(body.memberId)) {
         return failure('Invalid team member ID.', 400);
       }
       if (body.memberId === actor.id) return failure('You cannot remove or change the role of your own account.', 403);

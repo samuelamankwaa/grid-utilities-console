@@ -55,7 +55,7 @@ function setup() {
     },
   } as unknown as SupabaseClient;
   const mail = { auth: { resend } } as unknown as SupabaseClient;
-  const handler = createTeamDirectoryHandler(supabase, mail);
+  const handler = createTeamDirectoryHandler(supabase, mail, 'test-service-secret');
   const request = (body: object, actor: User = supervisor) => handler(new Request('https://app.example.com/team-directory', {
     method: 'POST',
     headers: { Authorization: `Bearer ${actor.id}` },
@@ -65,14 +65,23 @@ function setup() {
 }
 
 describe('server team directory', () => {
-  it('reads invited and confirmed members from Auth for independent sessions and returns the password only on invite', async () => {
+  it('uses the server password preview for the invitation and keeps passwords out of directory reads', async () => {
     const { request, users, admin, resend, createUser } = setup();
-    const response = await request({ ...invite, password: 'user-supplied-password' });
+    const preview = await request({ action: 'prepareInvitation', email: employeeEmail.toUpperCase() });
+    expect(preview.status).toBe(200);
+    expect(preview.headers.get('cache-control')).toBe('no-store');
+    const draft = await preview.json();
+    expect(draft.email).toBe(employeeEmail);
+    expect(createUser).not.toHaveBeenCalled();
+    expect(resend).not.toHaveBeenCalled();
+
+    const response = await request({ ...invite, passwordDraftId: draft.id, password: 'user-supplied-password' });
     expect(response.status).toBe(201);
     expect(response.headers.get('cache-control')).toBe('no-store');
     const { member, password } = await response.json();
     expect(member).toMatchObject({ email: employeeEmail, status: 'Invited' });
     expect(password).toMatch(/^Aa1![a-f0-9]{48}$/);
+    expect(password).toBe(draft.password);
     expect(createUser).toHaveBeenCalledWith(expect.objectContaining({
       password, email_confirm: false, app_metadata: { role: 'Employee' },
     }));
@@ -106,6 +115,7 @@ describe('server team directory', () => {
   it('ignores self-assigned roles and disallows privileged or self-targeted mutations', async () => {
     const { request, employee, supervisor, admin, deleteUser, createUser } = setup();
     expect((await request({ action: 'list' }, employee)).status).toBe(403);
+    expect((await request({ action: 'prepareInvitation', email: employeeEmail }, employee)).status).toBe(403);
     expect((await request({ action: 'remove', memberId: supervisor.id }, admin)).status).toBe(403);
     expect((await request({ action: 'remove', memberId: supervisor.id })).status).toBe(403);
     expect((await request({ ...invite, role: 'Supervisor' }, admin)).status).toBe(403);

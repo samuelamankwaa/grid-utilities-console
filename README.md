@@ -47,7 +47,7 @@ SET raw_app_meta_data = COALESCE(raw_app_meta_data, '{}'::jsonb) || '{"role":"Su
 WHERE id = 'REPLACE_WITH_VERIFIED_USER_UUID'::uuid;
 ```
 
-The directory lists email accounts from this project's Supabase Auth. Older removals that only deleted a profile will reappear in the directory until their Auth accounts are deleted. Deleting an Auth account releases its email for a new invitation. Use the read-only password shown immediately after sending an invitation when handing the initial credential to the recipient.
+The directory lists email accounts from this project's Supabase Auth. Older removals that only deleted a profile will reappear in the directory until their Auth accounts are deleted. Deleting an Auth account releases its email for a new invitation. The invitation form shows a server-generated password in the read-only Assign Password field after you enter a valid email. The same credential is shown after the invitation succeeds.
 
 ### 3. Installation & Run
 ```bash
