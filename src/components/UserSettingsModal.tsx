@@ -4,13 +4,10 @@ import { RootState, AppDispatch } from '../store/store';
 import {
   updateProfileThunk,
   updatePasswordThunk,
-  inviteTeamMemberThunk,
-  updateTeamMemberRoleThunk,
-  removeTeamMemberThunk,
-  clearInviteMessage,
-  generateSecureRandomPassword,
   UserRole,
 } from '../store/authSlice';
+import type { TeamInvitation, TeamMember } from '../../supabase/functions/team-directory/contracts';
+import { listTeamMembers, removeTeamMember, sendTeamInvitation, updateTeamMemberRole } from '../utils/teamDirectory';
 import { validateEmailAddress } from '../utils/helpers';
 import { motion } from 'framer-motion';
 import {
@@ -30,7 +27,6 @@ import {
   RefreshCw,
   Eye,
   EyeOff,
-  ExternalLink,
 } from 'lucide-react';
 
 interface UserSettingsModalProps {
@@ -39,11 +35,10 @@ interface UserSettingsModalProps {
 
 export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose }) => {
   const dispatch = useDispatch<AppDispatch>();
-  const { currentUser, teamMembers, isLoading, inviteSuccessMessage } = useSelector(
-    (state: RootState) => state.auth
-  );
+  const { currentUser, isLoading } = useSelector((state: RootState) => state.auth);
 
   const isSupervisor = currentUser?.role === 'Supervisor';
+  const canManageTeam = isSupervisor || currentUser?.role === 'Admin';
   const [activeTab, setActiveTab] = useState<'profile' | 'password' | 'team'>('profile');
 
   // Profile Form State
@@ -58,24 +53,20 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
   const [passwordError, setPasswordError] = useState('');
   const [passwordSaved, setPasswordSaved] = useState(false);
 
-  // Invite Form State (Supervisor only)
+  // Invitation credentials are kept only while this modal is open.
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteEmailError, setInviteEmailError] = useState('');
-  const [invitePassword, setInvitePassword] = useState('');
   const [showInvitePassword, setShowInvitePassword] = useState(false);
   const [inviteRole, setInviteRole] = useState<UserRole>('Employee');
-  const [inviteSuccessData, setInviteSuccessData] = useState<{
-    email: string;
-    name: string;
-    role: string;
-    password: string;
-    loginUrl: string;
-  } | null>(null);
+  const [inviteSuccessData, setInviteSuccessData] = useState<TeamInvitation | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [copiedPasswordOnly, setCopiedPasswordOnly] = useState(false);
 
   // Team Directory Management State
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
+  const [teamBusy, setTeamBusy] = useState(false);
+  const [teamError, setTeamError] = useState('');
   const [deletingMemberId, setDeletingMemberId] = useState<string | null>(null);
   const [roleUpdateSuccess, setRoleUpdateSuccess] = useState<{ id: string; role: string } | null>(null);
 
@@ -124,55 +115,45 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
     }
   };
 
-  // Invite member handler: Dispatches secure invitation with configured/generated password
-  const handleSendInvite = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setInviteEmailError('');
-    dispatch(clearInviteMessage());
-    setInviteSuccessData(null);
-
-    if (!inviteName.trim()) return;
-
-    const emailErr = validateEmailAddress(inviteEmail);
-    if (emailErr) {
-      setInviteEmailError(emailErr);
-      return;
-    }
-
-    if (invitePassword.trim() && invitePassword.trim().length < 6) {
-      setInviteEmailError('Password must be at least 6 characters long');
-      return;
-    }
-
-    const res = await dispatch(
-      inviteTeamMemberThunk({
-        name: inviteName.trim(),
-        email: inviteEmail.trim(),
-        role: inviteRole,
-        password: invitePassword.trim() || undefined,
-      })
-    );
-
-    if (inviteTeamMemberThunk.fulfilled.match(res)) {
-      const assignedPassword = res.payload.password || invitePassword.trim();
-      setInviteSuccessData({
-        email: inviteEmail.trim(),
-        name: inviteName.trim(),
-        role: inviteRole,
-        password: assignedPassword,
-        loginUrl: res.payload.loginUrl,
-      });
-      setInviteName('');
-      setInviteEmail('');
-      setInvitePassword('');
-      setInviteRole('Employee');
-    } else if (inviteTeamMemberThunk.rejected.match(res)) {
-      setInviteEmailError((res.payload as string) || 'Failed to send invite');
+  const runTeamAction = async (action: () => Promise<void>, onError = setTeamError) => {
+    setTeamBusy(true);
+    setTeamError('');
+    try {
+      await action();
+    } catch (error) {
+      onError(error instanceof Error ? error.message : 'Could not complete the team directory request.');
+    } finally {
+      setTeamBusy(false);
     }
   };
 
+  const loadTeam = () => runTeamAction(async () => setTeamMembers(await listTeamMembers()));
+
+  const handleSendInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setInviteEmailError('');
+    setInviteSuccessData(null);
+    setShowInvitePassword(false);
+
+    const emailError = validateEmailAddress(inviteEmail);
+    if (emailError) {
+      setInviteEmailError(emailError);
+      return;
+    }
+    if (!inviteName.trim()) return;
+
+    await runTeamAction(async () => {
+      const invitation = await sendTeamInvitation(inviteName.trim(), inviteEmail.trim(), inviteRole);
+      setInviteSuccessData(invitation);
+      setTeamMembers((members) => [invitation.member, ...members.filter((member) => member.id !== invitation.member.id)]);
+      setInviteName('');
+      setInviteEmail('');
+      setInviteRole('Employee');
+    }, setInviteEmailError);
+  };
+
   const inviteMessage = inviteSuccessData
-    ? `Welcome to Power Grid Utilities Console!\n\nYou have been invited as a ${inviteSuccessData.role}. If you received a confirmation email, confirm your email address before signing in.\n\nLogin URL: ${inviteSuccessData.loginUrl}\nEmail: ${inviteSuccessData.email}\nInitial password: ${inviteSuccessData.password}\n\nPlease update your password under Settings > Password & Security.`
+    ? `Welcome to Power Grid Utilities Console!\n\nUse Confirm Email in the invitation before signing in.\n\nLogin URL: ${inviteSuccessData.loginUrl}\nEmail: ${inviteSuccessData.member.email}\nInitial password: ${inviteSuccessData.password}\n\nPlease update your password under Settings > Password & Security.`
     : '';
   const handleCopyCredentials = () => {
     if (!inviteSuccessData) return;
@@ -189,17 +170,20 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
   };
 
   // Role change handler
-  const handleRoleChange = async (memberId: string, newRole: UserRole) => {
-    await dispatch(updateTeamMemberRoleThunk({ memberId, newRole }));
-    setRoleUpdateSuccess({ id: memberId, role: newRole === 'Supervisor' ? 'Supervisor (Owner)' : newRole });
+  const handleRoleChange = (memberId: string, newRole: UserRole) => runTeamAction(async () => {
+    const updated = await updateTeamMemberRole(memberId, newRole);
+    setTeamMembers((members) => members.map((member) => member.id === updated.id ? updated : member));
+    setRoleUpdateSuccess({ id: memberId, role: updated.role });
     setTimeout(() => setRoleUpdateSuccess(null), 2500);
-  };
+  });
 
   // Member removal handler
-  const handleConfirmRemove = async (memberId: string, memberEmail: string) => {
-    await dispatch(removeTeamMemberThunk({ memberId, email: memberEmail }));
+  const handleConfirmRemove = (memberId: string) => runTeamAction(async () => {
+    const { removedId } = await removeTeamMember(memberId);
+    setTeamMembers((members) => members.filter((member) => member.id !== removedId));
+    if (inviteSuccessData?.member.id === removedId) setInviteSuccessData(null);
     setDeletingMemberId(null);
-  };
+  });
 
   return (
     <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 overflow-y-auto">
@@ -257,10 +241,13 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
             <span>Password & Security</span>
           </button>
 
-          {isSupervisor && (
+          {canManageTeam && (
             <button
               type="button"
-              onClick={() => setActiveTab('team')}
+              onClick={() => {
+                setActiveTab('team');
+                if (!teamBusy) void loadTeam();
+              }}
               className={`flex items-center gap-2 py-3 px-3 text-xs font-semibold border-b-2 transition-all cursor-pointer ${
                 activeTab === 'team'
                   ? 'border-purple-600 text-purple-600'
@@ -417,7 +404,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
           )}
 
           {/* TAB 3: TEAM & INVITATIONS (SUPERVISOR / OWNER ONLY) */}
-          {activeTab === 'team' && isSupervisor && (
+          {activeTab === 'team' && canManageTeam && (
             <div className="space-y-6">
               {/* Invite Form */}
               <form
@@ -478,51 +465,6 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-[11px] font-bold uppercase text-slate-500">
-                        Temporary / Initial Password
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const gen = generateSecureRandomPassword(12);
-                          setInvitePassword(gen);
-                          setShowInvitePassword(true);
-                        }}
-                        className="text-[10px] font-bold text-purple-600 hover:text-purple-700 flex items-center gap-1 cursor-pointer transition-colors"
-                      >
-                        <RefreshCw className="w-3 h-3" />
-                        <span>Auto-Generate</span>
-                      </button>
-                    </div>
-                    <div className="relative">
-                      <input
-                        type={showInvitePassword ? 'text' : 'password'}
-                        placeholder="Auto-generated if left blank"
-                        value={invitePassword}
-                        onChange={(e) => setInvitePassword(e.target.value)}
-                        className="w-full bg-white border border-slate-200 rounded-xl pl-3 pr-16 py-2 text-xs text-slate-800 focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500 transition-all font-mono"
-                      />
-                      <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => setShowInvitePassword(!showInvitePassword)}
-                          className="p-1 text-slate-400 hover:text-slate-600 transition-colors"
-                          title={showInvitePassword ? 'Hide password' : 'Show password'}
-                        >
-                          {showInvitePassword ? (
-                            <EyeOff className="w-3.5 h-3.5" />
-                          ) : (
-                            <Eye className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                    <p className="text-[10px] text-slate-400 mt-1">
-                      Minimum 6 characters. Leave empty to auto-generate a secure random password.
-                    </p>
-                  </div>
 
                   <div>
                     <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
@@ -534,8 +476,8 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
                       className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-semibold focus:outline-none focus:border-purple-500 transition-all cursor-pointer"
                     >
                       <option value="Employee">Employee (Hidden money & financial metrics)</option>
-                      <option value="Admin">Admin (Invoices & expenses, no profit margins)</option>
-                      <option value="Supervisor">Supervisor (Owner) (Full owner control & all figures)</option>
+                      {isSupervisor && <option value="Admin">Admin</option>}
+                      {isSupervisor && <option value="Supervisor">Supervisor</option>}
                     </select>
                   </div>
                 </div>
@@ -543,12 +485,12 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 pt-1">
                   <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
                     <Key className="w-3.5 h-3.5 text-purple-600 shrink-0" />
-                    <span>Password and access credentials are created immediately and prepared for dispatch</span>
+                    <span>The initial password is generated when you send the invitation.</span>
                   </div>
 
                   <button
                     type="submit"
-                    disabled={isLoading}
+                    disabled={teamBusy}
                     className="px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 active:from-purple-700 active:to-indigo-700 text-white text-xs font-semibold rounded-xl shadow-md shadow-purple-500/20 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     <Send className="w-3.5 h-3.5" />
@@ -572,7 +514,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
                       <div>
                         <h4 className="text-xs font-bold text-emerald-950">Team Member Invitation Created!</h4>
                         <p className="text-[11px] text-emerald-700">
-                          {inviteSuccessMessage}
+                          Confirmation email sent to {inviteSuccessData.member.email}.
                         </p>
                       </div>
                     </div>
@@ -585,17 +527,24 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
                     </button>
                   </div>
 
-                  <div className="bg-white/90 border border-emerald-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div className="space-y-0.5">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <div className="bg-white/90 border border-emerald-200 rounded-xl p-3 space-y-2">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <label htmlFor="initial-invitation-password" className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                         Initial Assigned Password
-                      </span>
-                      <div className="font-mono text-xs font-bold text-slate-800 bg-slate-100 px-2.5 py-1 rounded-lg inline-block select-all border border-slate-200">
-                        {inviteSuccessData.password}
+                      </label>
+                      <div className="flex gap-1">
+                        <input id="initial-invitation-password" type={showInvitePassword ? 'text' : 'password'}
+                          value={inviteSuccessData.password} readOnly autoComplete="off"
+                          className="w-full min-w-0 rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1 font-mono text-xs text-slate-800" />
+                        <button type="button" onClick={() => setShowInvitePassword((shown) => !shown)}
+                          aria-label={showInvitePassword ? 'Hide initial password' : 'Show initial password'}
+                          className="rounded-lg px-2 text-slate-600 hover:bg-slate-100">
+                          {showInvitePassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={handleCopyPasswordOnly}
@@ -632,33 +581,12 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
                         )}
                       </button>
 
-                      <a
-                        href={`mailto:${encodeURIComponent(inviteSuccessData.email)}?subject=${encodeURIComponent(
-                          'Welcome to Power Grid Utilities - Your Access Credentials'
-                        )}&body=${encodeURIComponent(inviteMessage)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="p-1.5 bg-emerald-100 hover:bg-emerald-200 text-emerald-800 rounded-lg flex items-center justify-center transition-colors cursor-pointer"
-                        title="Open in Email App"
-                      >
-                        <ExternalLink className="w-4 h-4" />
-                      </a>
                     </div>
                   </div>
                 </motion.div>
               )}
 
-              {/* Status Banner */}
-              {!inviteSuccessData && inviteSuccessMessage && (
-                <motion.div
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-semibold flex items-center gap-2"
-                >
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>{inviteSuccessMessage}</span>
-                </motion.div>
-              )}
+              {teamError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-xs text-red-800">{teamError}</p>}
 
               {/* Team Directory Table */}
               <div>
@@ -666,6 +594,11 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
                   <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
                     <Users className="w-4 h-4 text-slate-500" />
                     <span>Team Members Directory ({teamMembers.length})</span>
+                    <button type="button" disabled={teamBusy} onClick={loadTeam}
+                      className="rounded-md p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                      aria-label="Refresh Team Directory">
+                      <RefreshCw className={`w-4 h-4 ${teamBusy ? 'animate-spin' : ''}`} />
+                    </button>
                   </div>
                   {roleUpdateSuccess && (
                     <motion.div
@@ -684,19 +617,25 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
                     <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-bold text-slate-500">
                       <tr>
                         <th className="py-2.5 px-3">Member</th>
-                        <th className="py-2.5 px-3">Role (Editable)</th>
+                        <th className="py-2.5 px-3">Role</th>
                         <th className="py-2.5 px-3">Status</th>
                         <th className="py-2.5 px-3 text-right">Invited Date</th>
                         <th className="py-2.5 px-3 text-center">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 bg-white">
+                      {teamMembers.length === 0 && !teamError && (
+                        <tr><td colSpan={5} className="p-4 text-center text-slate-500" role="status">
+                          {teamBusy ? 'Loading team members…' : 'No team members found.'}
+                        </td></tr>
+                      )}
                       {teamMembers.map((member) => {
                         const isSelf =
                           currentUser &&
                           (currentUser.id === member.id ||
                             currentUser.email.toLowerCase() === member.email.toLowerCase());
                         const isDeleting = deletingMemberId === member.id;
+                        const mayRemove = !isSelf && (isSupervisor || member.role === 'Employee');
 
                         return (
                           <tr
@@ -711,7 +650,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
                                 <span className="font-bold text-slate-800">{member.name}</span>
                                 {isSelf && (
                                   <span className="px-1.5 py-0.2 text-[9px] font-bold bg-slate-100 text-slate-600 rounded border border-slate-200">
-                                    You (Owner)
+                                    You
                                   </span>
                                 )}
                               </div>
@@ -723,6 +662,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
                               <div className="relative inline-block">
                                 <select
                                   value={member.role}
+                                  disabled={teamBusy || !isSupervisor || !!isSelf}
                                   onChange={(e) =>
                                     handleRoleChange(member.id, e.target.value as UserRole)
                                   }
@@ -747,9 +687,8 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
 
                             {/* Status */}
                             <td className="py-2.5 px-3">
-                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                                {member.status || 'Active'}
+                              <span className={`text-[11px] font-medium ${member.status === 'Active' ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                {member.status}
                               </span>
                             </td>
 
@@ -763,15 +702,16 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
                               <div className="flex items-center justify-center gap-1">
                                 {isSelf ? (
                                   <span className="text-[10px] text-slate-400 italic">Primary Account</span>
-                                ) : isDeleting ? (
+                                ) : !mayRemove ? null : isDeleting ? (
                                   <div className="flex items-center gap-1">
                                     <button
                                       type="button"
-                                      onClick={() => handleConfirmRemove(member.id, member.email)}
+                                      onClick={() => handleConfirmRemove(member.id)}
+                                      disabled={teamBusy}
                                       className="px-2 py-0.5 bg-red-600 hover:bg-red-700 active:bg-red-800 text-white text-[10px] font-bold rounded transition-colors cursor-pointer shadow-sm"
-                                      title="Confirm Removal"
+                                      title="Permanently delete account"
                                     >
-                                      Confirm
+                                      Delete account
                                     </button>
                                     <button
                                       type="button"
@@ -786,6 +726,7 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
                                   <button
                                     type="button"
                                     onClick={() => setDeletingMemberId(member.id)}
+                                    disabled={teamBusy}
                                     className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
                                     title={`Remove ${member.name}`}
                                   >

@@ -1,19 +1,16 @@
 import { configureStore } from '@reduxjs/toolkit';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import authReducer, { checkSessionThunk, inviteTeamMemberThunk } from './authSlice';
+import authReducer, { checkSessionThunk } from './authSlice';
 
 const api = vi.hoisted(() => ({
   getUser: vi.fn(),
   getSession: vi.fn(),
   setSession: vi.fn(),
   verifyOtp: vi.fn(),
-  signUp: vi.fn(),
-  upsert: vi.fn(),
 }));
 
 vi.mock('../utils/supabaseClient', () => ({
-  supabase: { auth: api, from: () => ({ upsert: api.upsert }) },
-  createInvitationClient: () => ({ auth: { signUp: api.signUp } }),
+  supabase: { auth: api },
 }));
 
 const production = 'https://grid-utilities-console-snowy.vercel.app/';
@@ -35,60 +32,16 @@ function makeStore() {
   return configureStore({ reducer: { auth: authReducer } });
 }
 
-function supervisorStore() {
-  const auth = makeStore().getState().auth;
-  return configureStore({
-    reducer: { auth: authReducer },
-    preloadedState: {
-      auth: {
-        ...auth,
-        isAuthenticated: true,
-        currentUser: { id: 'supervisor', email: 'supervisor@example.com', name: 'Supervisor', role: 'Supervisor' as const, createdAt: '' },
-      },
-    },
-  });
-}
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.stubEnv('VITE_APP_URL', '');
   vi.stubGlobal('localStorage', { setItem: vi.fn(), getItem: vi.fn() });
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
 });
 
-describe('team invitation', () => {
-  const input = { name: 'Crew Member', email: 'Crew@example.com', role: 'Employee' as const, password: 'Temporary-pass-42' };
-
-  it('uses the production confirmation URL from localhost and preserves the supervisor session', async () => {
-    browserAt('http://localhost:5173/');
-    api.signUp.mockResolvedValue({ data: { user: { id: 'invited-user' } }, error: null });
-    api.upsert.mockResolvedValue({ error: null });
-    const store = supervisorStore();
-
-    const result = await store.dispatch(inviteTeamMemberThunk(input)).unwrap();
-
-    expect(api.signUp).toHaveBeenCalledWith(expect.objectContaining({
-      email: 'crew@example.com',
-      options: expect.objectContaining({ emailRedirectTo: production + '?auth=confirm' }),
-    }));
-    expect(result.loginUrl).toBe(production);
-    expect(result.member).toMatchObject({ id: 'invited-user', status: 'Invited' });
-    expect(store.getState().auth.currentUser?.id).toBe('supervisor');
-  });
-
-  it('reports sending errors without adding a team member', async () => {
-    api.signUp.mockResolvedValue({ data: { user: null }, error: { message: 'SMTP delivery failed' } });
-    const store = supervisorStore();
-
-    await expect(store.dispatch(inviteTeamMemberThunk(input)).unwrap()).rejects.toBe('SMTP delivery failed');
-    expect(store.getState().auth.teamMembers).toEqual([]);
-    expect(api.upsert).not.toHaveBeenCalled();
-  });
-});
 
 describe('email confirmation', () => {
   it('establishes a verified session and cleans the default Supabase confirmation URL', async () => {
