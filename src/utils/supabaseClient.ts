@@ -10,14 +10,3 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
       !readEmailConfirmation(url) && Boolean(params.access_token || params.error_description),
   },
 });
-
-// Signing up a teammate must never replace the current supervisor's session.
-export const createInvitationClient = () => createClient(supabaseUrl, supabaseAnonKey, {
-  auth: {
-    storageKey: 'grid-invitation-auth',
-    persistSession: false,
-    autoRefreshToken: false,
-    detectSessionInUrl: false,
-    flowType: 'implicit',
-  },
-});

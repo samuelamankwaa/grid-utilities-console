@@ -23,14 +23,31 @@ Create a `.env` file in the project root:
 ```env
 VITE_SUPABASE_URL=https://your-project.supabase.co
 VITE_SUPABASE_ANON_KEY=your-anon-key
-VITE_APP_URL=https://grid-utilities-console-snowy.vercel.app/
 ```
 
 ### Team invitation email setup
 
-In Supabase Authentication, set the Site URL to `https://grid-utilities-console-snowy.vercel.app/` and add `https://grid-utilities-console-snowy.vercel.app/?auth=confirm` to the redirect allow list. When deploying under a different public HTTPS URL, set `VITE_APP_URL` and register the corresponding URLs in Supabase. The application uses the public URL even when a supervisor sends an invitation from a local build.
+In Supabase Authentication, set the Site URL to `https://grid-utilities-console-snowy.vercel.app/` and add `https://grid-utilities-console-snowy.vercel.app/?auth=confirm` to the redirect allow list. For another deployment, set the Edge Function's `APP_URL` secret to the public HTTPS URL and register the matching callback. New invitations use the server's URL even if the supervisor uses a local build.
 
 Enable **Confirm email** for email signups and use the **Confirm signup** template with the Supabase `{{ .ConfirmationURL }}` link. Configure a production SMTP sender so recipients outside the Supabase project team can receive confirmation emails. Send a fresh confirmation email for anyone who received a link pointing at localhost. Supabase documents the required [URL configuration](https://supabase.com/docs/guides/auth/redirect-urls) and [SMTP setup](https://supabase.com/docs/guides/auth/auth-smtp).
+
+### Deploy Team Directory
+
+Deploy the server function to the same Supabase project the frontend uses before releasing the updated frontend.
+
+```sh
+supabase functions deploy team-directory --project-ref YOUR_PROJECT_REF
+```
+
+The function checks the caller's confirmed Auth account and uses only the server-controlled `app_metadata.role` for directory management. In the SQL Editor, assign this role to each existing trusted supervisor or admin using the verified Auth user ID from Authentication → Users. Use `'Admin'` for admins.
+
+```sql
+UPDATE auth.users
+SET raw_app_meta_data = COALESCE(raw_app_meta_data, '{}'::jsonb) || '{"role":"Supervisor"}'::jsonb
+WHERE id = 'REPLACE_WITH_VERIFIED_USER_UUID'::uuid;
+```
+
+The directory lists email accounts from this project's Supabase Auth. Older removals that only deleted a profile will reappear in the directory until their Auth accounts are deleted. Deleting an Auth account releases its email for a new invitation. Use the read-only password shown immediately after sending an invitation when handing the initial credential to the recipient.
 
 ### 3. Installation & Run
 ```bash

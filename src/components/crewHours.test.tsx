@@ -102,8 +102,6 @@ describe('crew and timesheet reporting', () => {
       isCheckingSession: false,
       isLoading: false,
       authError: null,
-      teamMembers: [],
-      inviteSuccessMessage: null,
     };
     const store = configureStore({ reducer: { filters: filtersReducer, db: () => db, auth: () => auth } });
     const metrics = () => selectCrewMetrics(store.getState());

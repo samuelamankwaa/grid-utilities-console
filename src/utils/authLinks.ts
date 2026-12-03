@@ -1,16 +1,4 @@
-const productionAppUrl = 'https://grid-utilities-console-snowy.vercel.app/';
 const confirmationError = 'This confirmation link is invalid or expired. Ask a supervisor for a new invitation.';
-
-export function getInvitationUrls(configuredUrl = import.meta.env.VITE_APP_URL || productionAppUrl) {
-  const app = new URL(configuredUrl);
-  if (app.protocol !== 'https:' || app.username || app.password || app.search || app.hash ||
-      /^(?:localhost|.*\.localhost|127\..*|0\.0\.0\.0|\[::1\])\.?$/i.test(app.hostname)) {
-    throw new Error('VITE_APP_URL must be the public HTTPS URL of the console.');
-  }
-  const loginUrl = app.href;
-  app.searchParams.set('auth', 'confirm');
-  return { loginUrl, confirmationUrl: app.href };
-}
 
 export function readEmailConfirmation(url: URL) {
   const query = url.searchParams;
