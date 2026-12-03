@@ -14,3 +14,9 @@ export interface TeamInvitation {
   password: string;
   loginUrl: string;
 }
+
+export interface InvitationPasswordDraft {
+  id: string;
+  email: string;
+  password: string;
+}

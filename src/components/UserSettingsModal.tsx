@@ -6,8 +6,8 @@ import {
   updatePasswordThunk,
   UserRole,
 } from '../store/authSlice';
-import type { TeamInvitation, TeamMember } from '../../supabase/functions/team-directory/contracts';
-import { listTeamMembers, removeTeamMember, sendTeamInvitation, updateTeamMemberRole } from '../utils/teamDirectory';
+import type { InvitationPasswordDraft, TeamInvitation, TeamMember } from '../../supabase/functions/team-directory/contracts';
+import { listTeamMembers, prepareInvitationPassword, removeTeamMember, sendTeamInvitation, updateTeamMemberRole } from '../utils/teamDirectory';
 import { validateEmailAddress } from '../utils/helpers';
 import { motion } from 'framer-motion';
 import {
@@ -22,7 +22,6 @@ import {
   Users,
   CheckCircle2,
   Trash2,
-  Key,
   Copy,
   RefreshCw,
   Eye,
@@ -57,6 +56,8 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteEmailError, setInviteEmailError] = useState('');
+  const [passwordDraft, setPasswordDraft] = useState<InvitationPasswordDraft | null>(null);
+  const currentPasswordDraft = passwordDraft?.email === inviteEmail.trim().toLowerCase() ? passwordDraft : null;
   const [showInvitePassword, setShowInvitePassword] = useState(false);
   const [inviteRole, setInviteRole] = useState<UserRole>('Employee');
   const [inviteSuccessData, setInviteSuccessData] = useState<TeamInvitation | null>(null);
@@ -129,6 +130,14 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
 
   const loadTeam = () => runTeamAction(async () => setTeamMembers(await listTeamMembers()));
 
+  const handleInviteEmailBlur = async () => {
+    const email = inviteEmail.trim().toLowerCase();
+    const error = validateEmailAddress(email);
+    setInviteEmailError(error);
+    if (error || currentPasswordDraft || teamBusy) return;
+    await runTeamAction(async () => setPasswordDraft(await prepareInvitationPassword(email)), setInviteEmailError);
+  };
+
   const handleSendInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     setInviteEmailError('');
@@ -140,14 +149,15 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
       setInviteEmailError(emailError);
       return;
     }
-    if (!inviteName.trim()) return;
+    if (!inviteName.trim() || !currentPasswordDraft) return;
 
     await runTeamAction(async () => {
-      const invitation = await sendTeamInvitation(inviteName.trim(), inviteEmail.trim(), inviteRole);
+      const invitation = await sendTeamInvitation(inviteName.trim(), currentPasswordDraft.email, inviteRole, currentPasswordDraft.id);
       setInviteSuccessData(invitation);
       setTeamMembers((members) => [invitation.member, ...members.filter((member) => member.id !== invitation.member.id)]);
       setInviteName('');
       setInviteEmail('');
+      setPasswordDraft(null);
       setInviteRole('Employee');
     }, setInviteEmailError);
   };
@@ -449,12 +459,10 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
                       value={inviteEmail}
                       onChange={(e) => {
                         setInviteEmail(e.target.value);
+                        setPasswordDraft(null);
                         if (inviteEmailError) setInviteEmailError('');
                       }}
-                      onBlur={() => {
-                        const err = validateEmailAddress(inviteEmail);
-                        setInviteEmailError(err);
-                      }}
+                      onBlur={handleInviteEmailBlur}
                       className={`w-full bg-white border rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none transition-all ${
                         inviteEmailError
                           ? 'border-rose-400 focus:border-rose-500 focus:ring-1 focus:ring-rose-400'
@@ -465,7 +473,15 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-
+                  <div>
+                    <label htmlFor="assign-invitation-password" className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                      Assign Password
+                    </label>
+                    <input id="assign-invitation-password" type="text" readOnly autoComplete="off"
+                      value={currentPasswordDraft?.password ?? ''}
+                      placeholder="Generated after you enter the email"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 font-mono text-xs text-slate-800" />
+                  </div>
                   <div>
                     <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
                       Assigned Role
@@ -482,15 +498,10 @@ export const UserSettingsModal: React.FC<UserSettingsModalProps> = ({ onClose })
                   </div>
                 </div>
 
-                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 pt-1">
-                  <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
-                    <Key className="w-3.5 h-3.5 text-purple-600 shrink-0" />
-                    <span>The initial password is generated when you send the invitation.</span>
-                  </div>
-
+                <div className="flex justify-end pt-1">
                   <button
                     type="submit"
-                    disabled={teamBusy}
+                    disabled={teamBusy || !currentPasswordDraft}
                     className="px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 active:from-purple-700 active:to-indigo-700 text-white text-xs font-semibold rounded-xl shadow-md shadow-purple-500/20 transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     <Send className="w-3.5 h-3.5" />
