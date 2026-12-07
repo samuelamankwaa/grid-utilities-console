@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { RootState, AppDispatch } from '../store/store';
 import { saveOverrideThunk } from '../store/dbSlice';
-import { getFilterFingerprint, getWorkOrderReportingDate, getInvoiceDate, formatHours } from '../utils/helpers';
+import { getFilterFingerprint, formatHours } from '../utils/helpers';
+import { selectDashboardActivity } from '../store/selectors';
+import { selectCrewMetrics } from '../store/crewMetricsSelectors';
 import { useLaborCost } from '../hooks/useLaborCost';
 import { Pencil, CheckCircle, Clock, DollarSign } from 'lucide-react';
 import { motion } from 'framer-motion';
@@ -10,7 +12,9 @@ import { motion } from 'framer-motion';
 export const Kpis: React.FC = () => {
   const dispatch = useDispatch<AppDispatch>();
   const filters = useSelector((state: RootState) => state.filters);
-  const { workOrders, invoices, laborEntries, overrides, dailyExpenseRate } = useSelector((state: RootState) => state.db);
+  const overrides = useSelector((state: RootState) => state.db.overrides);
+  const { workOrders: filteredWO, invoices: filteredInvoices, labor: filteredLabor } = useSelector(selectDashboardActivity);
+  const { foremen } = useSelector(selectCrewMetrics);
   const { getBreakdown } = useLaborCost();
   const { currentUser } = useSelector((state: RootState) => state.auth);
 
@@ -22,59 +26,6 @@ export const Kpis: React.FC = () => {
   const fingerprint = useMemo(() => getFilterFingerprint(filters), [filters]);
   const activeOverride = overrides[fingerprint] || { add_amount: 0, remove_amount: 0, profit_margin_override: null };
 
-  const filteredWO = useMemo(() => {
-    return workOrders.filter(w => {
-      if (filters.generalForeman !== 'All crews' && w.general_foreman !== filters.generalForeman) return false;
-      if (filters.foreman.length > 0 && !filters.foreman.includes(w.foreman)) return false;
-      if (filters.workOrderNumbers && filters.workOrderNumbers.length > 0 && !filters.workOrderNumbers.includes(w.work_order_number)) return false;
-      if (filters.area !== 'All areas' && w.area !== filters.area) return false;
-      // Order date range filters
-      if (filters.startDate || filters.endDate) {
-        const dateVal = getWorkOrderReportingDate(w);
-        if (dateVal) {
-          if (filters.startDate && dateVal < filters.startDate) return false;
-          if (filters.endDate && dateVal > filters.endDate) return false;
-        } else {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [workOrders, filters]);
-
-  const filteredInvoices = useMemo(() => {
-    const woMap = new Map<string, any>();
-    workOrders.forEach((w) => {
-      if (w.work_order_number) woMap.set(String(w.work_order_number).trim(), w);
-    });
-
-    return invoices.filter(i => {
-      // 1. Status filter
-      if (filters.status !== 'All statuses' && i.status !== filters.status) return false;
-
-      // 2. Invoice Date filter based on created_at / created_date
-      const invDate = getInvoiceDate(i);
-      if (invDate) {
-        if (filters.startDate && invDate < filters.startDate) return false;
-        if (filters.endDate && invDate > filters.endDate) return false;
-      } else if (filters.startDate || filters.endDate) {
-        return false;
-      }
-
-      // 3. Work Order linked filters (Crew, Area, WO #)
-      const wo = i.work_order_number ? woMap.get(String(i.work_order_number).trim()) : undefined;
-      const gf = wo?.general_foreman;
-      const f = wo?.foreman;
-      const area = wo?.area;
-
-      if (filters.generalForeman !== 'All crews' && gf !== filters.generalForeman) return false;
-      if (filters.foreman.length > 0 && (!f || !filters.foreman.includes(f))) return false;
-      if (filters.workOrderNumbers && filters.workOrderNumbers.length > 0 && !filters.workOrderNumbers.includes(i.work_order_number || '')) return false;
-      if (filters.area !== 'All areas' && area !== filters.area) return false;
-
-      return true;
-    });
-  }, [invoices, workOrders, filters]);
 
   // Operational stats
   const woCount = filteredWO.length;
@@ -83,58 +34,12 @@ export const Kpis: React.FC = () => {
   const woPending = filteredWO.filter(w => w.status === 'Work Pending').length;
 
   // Financial stats
-  const invoicedAmount = filteredInvoices.reduce((sum, i) => sum + i.total, 0);
+  const invoicedAmount = filteredInvoices.reduce((sum, { invoice }) => sum + invoice.total, 0);
   const invoiceCount = filteredInvoices.length;
   const avgInvoice = invoiceCount > 0 ? invoicedAmount / invoiceCount : 0;
 
-  const foremanBookedDays = useMemo(() => {
-    const map: Record<string, Set<string>> = {};
-    const woMap = new Map<string, any>();
-    workOrders.forEach((w) => {
-      if (w.work_order_number) woMap.set(String(w.work_order_number).trim(), w);
-    });
-
-    filteredInvoices.forEach(inv => {
-      const wo = inv.work_order_number ? woMap.get(String(inv.work_order_number).trim()) : undefined;
-      const invDate = getInvoiceDate(inv);
-      if (wo && invDate) {
-        const f = wo.foreman || 'Unassigned';
-        if (!map[f]) map[f] = new Set();
-        map[f].add(invDate);
-      }
-    });
-    let totalDays = 0;
-    Object.values(map).forEach(set => { totalDays += set.size; });
-    return totalDays;
-  }, [filteredInvoices, workOrders]);
-
-  const baseExpense = foremanBookedDays * dailyExpenseRate;
-
-  // Filtered Labor Entries mapped to dashboard filters
-  const filteredLabor = useMemo(() => {
-    const woMap = new Map<string, any>();
-    workOrders.forEach((w) => {
-      if (w.work_order_number) woMap.set(String(w.work_order_number).trim(), w);
-    });
-
-    return (laborEntries || []).filter((entry) => {
-      const wo = woMap.get(String(entry.work_order_number || '').trim());
-      const gf = wo?.general_foreman || 'Unassigned GF';
-      const f = wo?.foreman || 'Unassigned Foreman';
-      const area = wo?.area || '';
-
-      if (filters.generalForeman !== 'All crews' && gf !== filters.generalForeman) return false;
-      if (filters.foreman.length > 0 && !filters.foreman.includes(f)) return false;
-      if (filters.workOrderNumbers && filters.workOrderNumbers.length > 0 && !filters.workOrderNumbers.includes(entry.work_order_number)) return false;
-      if (filters.area !== 'All areas' && area !== filters.area) return false;
-      if (filters.startDate || filters.endDate) {
-        if (!entry.shift_date) return false;
-        if (filters.startDate && entry.shift_date < filters.startDate) return false;
-        if (filters.endDate && entry.shift_date > filters.endDate) return false;
-      }
-      return true;
-    });
-  }, [laborEntries, workOrders, filters]);
+  const baseExpense = foremen.reduce((sum, row) => sum + row.expense, 0);
+  const foremanBookedDays = foremen.reduce((sum, row) => sum + row.bookedDays, 0);
 
   // Base Labor Cost: regular + OT + DT + Benefits across matching shifts, with employee
   // position overrides applied (utils/laborCost.ts).

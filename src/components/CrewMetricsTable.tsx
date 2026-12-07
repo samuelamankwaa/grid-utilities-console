@@ -54,7 +54,7 @@ export const CrewMetricsTable: React.FC = () => {
           <p className="text-xs text-slate-500 mt-1 font-medium">
             {isEmployee
               ? 'Select a crew to filter the dashboard. Work orders use their reporting date and hours use the Connecteam shift date.'
-              : 'Select a crew to filter the dashboard. Hours use shift dates. Revenue and booked-day expense use invoice dates.'}
+              : 'Select a crew to filter the dashboard. Date ranges use Coupa invoice creation dates and include linked work orders and hours.'}
           </p>
         </div>
         <div className="flex items-center gap-3">

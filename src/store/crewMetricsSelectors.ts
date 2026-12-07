@@ -1,13 +1,9 @@
 import { createSelector } from '@reduxjs/toolkit';
-import { getInvoiceDate, getWorkOrderReportingDate } from '../utils/helpers';
 import type { WorkOrder } from '../types/schemas';
 import {
   getWorkOrderCrew,
-  matchesReportDates,
-  matchesWorkOrderScope,
-  selectFilteredLaborEntries,
+  selectDashboardActivity,
   selectLaborCalcContext,
-  selectWorkOrders,
 } from './selectors';
 import type { RootState } from './store';
 
@@ -19,23 +15,21 @@ export interface CrewMetrics {
   hours: number;
   revenue: number;
   expense: number;
+  bookedDays: number;
   margin: number;
 }
 
 const newRow = (key: string, name: string): CrewMetrics => ({
-  key, name, wos: 0, hours: 0, revenue: 0, expense: 0, margin: 0,
+  key, name, wos: 0, hours: 0, revenue: 0, expense: 0, bookedDays: 0, margin: 0,
 });
 
 export const selectCrewMetrics = createSelector(
   [
-    selectWorkOrders,
-    (state: RootState) => state.db.invoices,
-    selectFilteredLaborEntries,
+    selectDashboardActivity,
     selectLaborCalcContext,
     (state: RootState) => state.db.dailyExpenseRate,
-    (state: RootState) => state.filters,
   ],
-  (workOrders, invoices, shifts, { woMap }, dailyExpenseRate, filters) => {
+  ({ workOrders, invoices, labor }, { woMap }, dailyExpenseRate) => {
     const foremen = new Map<string, CrewMetrics & { gf: string; bookedDates: Set<string> }>();
     const getForeman = (workOrder?: WorkOrder) => {
       const { generalForeman, foreman } = getWorkOrderCrew(workOrder);
@@ -48,31 +42,23 @@ export const selectCrewMetrics = createSelector(
       return row;
     };
 
-    const inScope = (order: WorkOrder, date: string | null) =>
-      matchesWorkOrderScope(filters, order.work_order_number.trim(), order) && matchesReportDates(filters, date);
+    for (const order of workOrders) getForeman(order).wos += 1;
 
-    for (const order of workOrders) {
-      if (inScope(order, getWorkOrderReportingDate(order))) getForeman(order).wos += 1;
-    }
-
-    for (const invoice of invoices) {
-      if (filters.status !== 'All statuses' && invoice.status !== filters.status) continue;
-      const order = woMap.get(invoice.work_order_number?.trim() ?? '');
-      const date = getInvoiceDate(invoice);
-      if (!order || !inScope(order, date)) continue;
-
-      const row = getForeman(order);
+    for (const { invoice, date, workOrder } of invoices) {
+      if (!workOrder) continue;
+      const row = getForeman(workOrder);
       row.revenue += invoice.total;
       if (date) row.bookedDates.add(date);
     }
 
-    for (const shift of shifts) {
+    for (const shift of labor) {
       getForeman(woMap.get(shift.work_order_number.trim())).hours += shift.shift_hours;
     }
 
     const generalForemen = new Map<string, CrewMetrics>();
     const foremanRows = Array.from(foremen.values(), ({ bookedDates, ...row }) => {
-      row.expense = bookedDates.size * dailyExpenseRate;
+      row.bookedDays = bookedDates.size;
+      row.expense = row.bookedDays * dailyExpenseRate;
       row.margin = row.revenue - row.expense;
 
       const general = generalForemen.get(row.gf) ?? newRow(row.gf, row.gf);
@@ -80,6 +66,7 @@ export const selectCrewMetrics = createSelector(
       general.hours += row.hours;
       general.revenue += row.revenue;
       general.expense += row.expense;
+      general.bookedDays += row.bookedDays;
       general.margin = general.revenue - general.expense;
       generalForemen.set(row.gf, general);
       return row;

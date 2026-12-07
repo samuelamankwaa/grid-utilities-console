@@ -73,7 +73,7 @@ export const App: React.FC = () => {
       />
 
       {/* Global Filter Bar */}
-      <Filters />
+      <Filters activeTab={activeTab} />
 
       {/* Overrides failed to load: labor costs would silently ignore assignments, so say so. */}
       {employeePositionsLoadError && status === 'succeeded' && (

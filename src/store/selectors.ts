@@ -1,7 +1,7 @@
 import { createSelector } from '@reduxjs/toolkit';
 import { RootState } from './store';
 import { buildLaborCalcContext } from '../utils/laborCost';
-import { parseExcelDate } from '../utils/helpers';
+import { getWorkOrderReportingDate, parseExcelDate } from '../utils/helpers';
 import type { WorkOrder } from '../types/schemas';
 import type { FiltersState } from './filtersSlice';
 
@@ -48,4 +48,43 @@ export const selectFilteredLaborEntries = createSelector(
     const shiftDate = parseExcelDate(entry.shift_date) ?? parseExcelDate(entry.start_date);
     return matchesReportDates(filters, shiftDate);
   })
+);
+
+export const selectDashboardInvoices = createSelector(
+  [(state: RootState) => state.db.invoices, selectLaborCalcContext, (state: RootState) => state.filters],
+  (invoices, { woMap }, filters) => invoices.flatMap((invoice) => {
+    if (filters.status !== 'All statuses' && invoice.status !== filters.status) return [];
+    const number = invoice.work_order_number?.trim() ?? '';
+    const date = parseExcelDate(invoice.created_date);
+    const workOrder = woMap.get(number);
+    return matchesReportDates(filters, date) && matchesWorkOrderScope(filters, number, workOrder)
+      ? [{ invoice, date, workOrder, number }]
+      : [];
+  })
+);
+
+export const selectDashboardActivity = createSelector(
+  [
+    selectDashboardInvoices, selectWorkOrders, selectLaborEntries, selectLaborCalcContext,
+    (state: RootState) => state.filters, (state: RootState) => state.auth.currentUser?.role,
+  ],
+  (invoices, workOrders, labor, { woMap }, filters, role) => {
+    const hasDateRange = !!(filters.startDate || filters.endDate);
+    const useInvoiceDates = hasDateRange && role !== 'Employee';
+    const invoicedOrders = new Set(invoices.map(({ number }) => number).filter(Boolean));
+
+    const inScope = (number: string, order: WorkOrder | undefined, activityDate: () => string | null) =>
+      matchesWorkOrderScope(filters, number, order)
+      && (useInvoiceDates ? invoicedOrders.has(number) : !hasDateRange || matchesReportDates(filters, activityDate()));
+
+    return {
+      invoices,
+      workOrders: workOrders.filter((order) =>
+        inScope(order.work_order_number.trim(), order, () => getWorkOrderReportingDate(order))),
+      labor: labor.filter((entry) => {
+        const number = entry.work_order_number.trim();
+        return inScope(number, woMap.get(number), () => parseExcelDate(entry.shift_date) ?? parseExcelDate(entry.start_date));
+      }),
+    };
+  },
 );

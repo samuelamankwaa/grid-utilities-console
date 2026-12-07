@@ -238,7 +238,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({ onClose }) => {
           if (uploadType === 'invoices') {
             const lowerKey = normalizedKey.toLowerCase();
             if (normalizedKey === 'Invoice #' || lowerKey === 'invoice_number' || lowerKey === 'invoice #' || lowerKey === 'invoice number' || lowerKey === 'invoice') normalizedKey = 'invoice_number';
-            else if (normalizedKey === 'Created Date' || lowerKey === 'created date' || lowerKey === 'created_date' || lowerKey === 'date') normalizedKey = 'created_date';
+            else if (['created date', 'created_date', 'invoice created date', 'invoice_created_date', 'date'].includes(lowerKey)) normalizedKey = 'created_date';
             else if (normalizedKey === 'Status' || lowerKey === 'status' || lowerKey === 'invoice status') normalizedKey = 'status';
             else if (normalizedKey === 'PO #' || lowerKey === 'po #' || lowerKey === 'po_number' || lowerKey === 'po number' || lowerKey === 'po') normalizedKey = 'po_number';
             else if (['work_order_number', 'work order number', 'work order #', 'work order', 'wo #'].includes(lowerKey)) normalizedKey = 'work_order_number';
