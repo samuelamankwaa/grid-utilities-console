@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { getInvoiceDate } from '../utils/helpers';
+import { getWorkOrderCrew, selectDashboardInvoices } from '../store/selectors';
 import { useSelector } from 'react-redux';
 import { RootState } from '../store/store';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
@@ -23,88 +23,31 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 };
 
 export const ProfitMarginOverTime: React.FC = () => {
-  const filters = useSelector((state: RootState) => state.filters);
-  const { workOrders, invoices, dailyExpenseRate } = useSelector((state: RootState) => state.db);
+  const { startDate, endDate } = useSelector((state: RootState) => state.filters);
+  const invoices = useSelector(selectDashboardInvoices);
+  const dailyExpenseRate = useSelector((state: RootState) => state.db.dailyExpenseRate);
 
   const data = useMemo(() => {
-    const woFiltered = workOrders.filter(w => {
-      if (filters.generalForeman !== 'All crews' && w.general_foreman !== filters.generalForeman) return false;
-      if (filters.foreman.length > 0 && !filters.foreman.includes(w.foreman)) return false;
-      if (filters.workOrderNumbers && filters.workOrderNumbers.length > 0 && !filters.workOrderNumbers.includes(w.work_order_number)) return false;
-      if (filters.area !== 'All areas' && w.area !== filters.area) return false;
-      // No work-order date filter here: this chart plots invoices, and invoices are
-      // date-filtered by their own created date via the chart's date window below.
-      return true;
+    const days = new Map<string, { revenue: number; crews: Set<string> }>();
+    for (const { invoice, date, workOrder } of invoices) {
+      if (!date || !workOrder) continue;
+      const day = days.get(date) ?? { revenue: 0, crews: new Set<string>() };
+      const { generalForeman, foreman } = getWorkOrderCrew(workOrder);
+      day.revenue += invoice.total;
+      day.crews.add(JSON.stringify([generalForeman, foreman]));
+      days.set(date, day);
+    }
+    const dates = [...days.keys()].sort();
+    const latest = dates.at(-1);
+    const defaultStart = !startDate && !endDate && latest
+      ? new Date(Date.parse(latest) - 59 * 86400000).toISOString().slice(0, 10)
+      : null;
+    return dates.filter((date) => !defaultStart || date >= defaultStart).map((date) => {
+      const day = days.get(date)!;
+      const margin = day.revenue - day.crews.size * dailyExpenseRate;
+      return { name: date, margin, fill: margin >= 0 ? '#10b981' : '#f43f5e' };
     });
-    const woNumbers = new Set(woFiltered.map(w => w.work_order_number));
-
-    // Determine dynamic chart date range based on active filters
-    let startD: Date;
-    let endD: Date;
-
-    if (filters.startDate && filters.endDate) {
-      startD = new Date(filters.startDate + 'T00:00:00');
-      endD = new Date(filters.endDate + 'T00:00:00');
-    } else if (filters.startDate) {
-      startD = new Date(filters.startDate + 'T00:00:00');
-      endD = new Date(Math.max(startD.getTime() + 30 * 86400 * 1000, new Date('2026-08-18').getTime()));
-    } else if (filters.endDate) {
-      endD = new Date(filters.endDate + 'T00:00:00');
-      startD = new Date(endD.getTime() - 59 * 86400 * 1000);
-    } else {
-      endD = new Date('2026-08-18T00:00:00');
-      startD = new Date(endD.getTime() - 59 * 86400 * 1000);
-    }
-
-    if (startD > endD) {
-      const temp = startD;
-      startD = endD;
-      endD = temp;
-    }
-
-    const dailyData: Record<string, { dateStr: string; dateObj: Date; revenue: number; bookedForemen: Set<string>; margin: number }> = {};
-    const curr = new Date(startD);
-    const maxDays = 180;
-    let daysCount = 0;
-    while (curr <= endD && daysCount < maxDays) {
-      const str = curr.toISOString().split('T')[0];
-      dailyData[str] = {
-        dateStr: str,
-        dateObj: new Date(curr),
-        revenue: 0,
-        bookedForemen: new Set<string>(),
-        margin: 0,
-      };
-      curr.setDate(curr.getDate() + 1);
-      daysCount++;
-    }
-
-    invoices.forEach(inv => {
-       if (!woNumbers.has(inv.work_order_number || '')) return;
-       if (filters.status !== 'All statuses' && inv.status !== filters.status) return;
-
-       const invDate = getInvoiceDate(inv);
-       if (invDate && dailyData[invDate]) {
-         const entry = dailyData[invDate];
-         entry.revenue += inv.total;
-         const wo = woFiltered.find(w => w.work_order_number === inv.work_order_number);
-         if (wo && wo.foreman) {
-           entry.bookedForemen.add(wo.foreman);
-         }
-       }
-     });
-
-    return Object.values(dailyData).map(day => {
-      const expense = day.bookedForemen.size * dailyExpenseRate;
-      const margin = day.revenue - expense;
-      const dateLabel = (day.dateObj.getMonth() + 1) + '/' + day.dateObj.getDate();
-      return {
-        name: dateLabel,
-        margin,
-        fill: margin >= 0 ? '#10b981' : '#f43f5e', // Emerald 500 vs Rose 500
-      };
-    });
-  }, [workOrders, invoices, dailyExpenseRate, filters]);
+  }, [invoices, dailyExpenseRate, startDate, endDate]);
 
   const formatYAxis = (tick: number) => {
     return '$' + Math.round(tick / 1000) + 'k';
@@ -121,7 +64,7 @@ export const ProfitMarginOverTime: React.FC = () => {
       React.createElement('div', { className: 'flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4' },
         React.createElement('div', null,
           React.createElement('h2', { className: 'text-lg font-bold text-slate-800' }, 'Profit margin over time'),
-          React.createElement('p', { className: 'text-xs text-slate-400 mt-0.5 max-w-xl' }, 'Daily profit margin for the last 60 days (invoiced value minus base expenses).')
+          React.createElement('p', { className: 'text-xs text-slate-400 mt-0.5 max-w-xl' }, 'Profit margin by Coupa invoice creation date.')
         ),
         // Custom Legend
         React.createElement('div', { className: 'flex flex-wrap items-center gap-3.5 bg-slate-50 border border-slate-100 rounded-lg p-2 px-3 self-start md:self-auto' },

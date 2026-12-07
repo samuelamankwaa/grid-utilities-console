@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { getWorkOrderReportingDate, getInvoiceDate } from '../utils/helpers';
+import React, { useState } from 'react';
+import { selectCrewMetrics } from '../store/crewMetricsSelectors';
 import { useSelector } from 'react-redux';
 import { RootState } from '../store/store';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, LabelList, ReferenceLine } from 'recharts';
@@ -110,101 +110,10 @@ const MarginBarList: React.FC<{
 };
 
 export const ServiceMap: React.FC = () => {
-  const filters = useSelector((state: RootState) => state.filters);
-  const { workOrders, invoices, dailyExpenseRate } = useSelector((state: RootState) => state.db);
-
-  const { gfData, foremanData } = useMemo(() => {
-    const GFData: Record<string, { name: string; margin: number }> = {};
-    const FData: Record<string, { name: string; gf: string; margin: number }> = {};
-
-    const bookedDatesMap: Record<string, Set<string>> = {};
-    const revenueMap: Record<string, number> = {};
-
-    const woMap = new Map<string, any>();
-    workOrders.forEach((w) => {
-      if (w.work_order_number) woMap.set(String(w.work_order_number).trim(), w);
-    });
-
-    invoices.forEach(inv => {
-      if (filters.status !== 'All statuses' && inv.status !== filters.status) return;
-      if (filters.workOrderNumbers && filters.workOrderNumbers.length > 0 && !filters.workOrderNumbers.includes(inv.work_order_number || '')) return;
-
-      const invDate = getInvoiceDate(inv);
-      if (invDate) {
-        if (filters.startDate && invDate < filters.startDate) return;
-        if (filters.endDate && invDate > filters.endDate) return;
-      } else if (filters.startDate || filters.endDate) {
-        return;
-      }
-
-      const wo = inv.work_order_number ? woMap.get(String(inv.work_order_number).trim()) : undefined;
-      if (wo) {
-        if (filters.generalForeman !== 'All crews' && wo.general_foreman !== filters.generalForeman) return;
-        if (filters.foreman.length > 0 && !filters.foreman.includes(wo.foreman)) return;
-        if (filters.area !== 'All areas' && wo.area !== filters.area) return;
-
-        const f = wo.foreman;
-        if (f) {
-          // Invoices are date-filtered by their own created date, so a crew with invoices
-          // in range is charted even if none of its work orders were completed in range.
-          if (!GFData[wo.general_foreman]) GFData[wo.general_foreman] = { name: wo.general_foreman, margin: 0 };
-          if (!FData[f]) FData[f] = { name: f, gf: wo.general_foreman, margin: 0 };
-          if (!bookedDatesMap[f]) bookedDatesMap[f] = new Set();
-          if (invDate) {
-            bookedDatesMap[f].add(invDate);
-          }
-          if (!revenueMap[f]) revenueMap[f] = 0;
-          revenueMap[f] += inv.total;
-        }
-      }
-    });
-
-    workOrders.forEach(wo => {
-      if (filters.workOrderNumbers && filters.workOrderNumbers.length > 0 && !filters.workOrderNumbers.includes(wo.work_order_number)) return;
-      if (filters.generalForeman !== 'All crews' && wo.general_foreman !== filters.generalForeman) return;
-      if (filters.foreman.length > 0 && !filters.foreman.includes(wo.foreman)) return;
-      if (filters.area !== 'All areas' && wo.area !== filters.area) return;
-
-      if (filters.startDate || filters.endDate) {
-        const dateVal = getWorkOrderReportingDate(wo);
-        if (dateVal) {
-          if (filters.startDate && dateVal < filters.startDate) return;
-          if (filters.endDate && dateVal > filters.endDate) return;
-        } else {
-          return;
-        }
-      }
-      const gf = wo.general_foreman;
-      const f = wo.foreman;
-
-      if (!GFData[gf]) {
-        GFData[gf] = { name: gf, margin: 0 };
-      }
-      if (!FData[f]) {
-        FData[f] = { name: f, gf, margin: 0 };
-      }
-    });
-
-    Object.keys(FData).forEach(f => {
-      const node = FData[f];
-      const bookedDays = bookedDatesMap[f] ? bookedDatesMap[f].size : 0;
-      const rev = revenueMap[f] || 0;
-      const exp = bookedDays * dailyExpenseRate;
-      const margin = rev - exp;
-
-      node.margin = margin;
-
-      const gfNode = GFData[node.gf];
-      if (gfNode) {
-        gfNode.margin += margin;
-      }
-    });
-
-    return {
-      gfData: Object.values(GFData).sort((a, b) => b.margin - a.margin),
-      foremanData: Object.values(FData).sort((a, b) => b.margin - a.margin),
-    };
-  }, [workOrders, invoices, dailyExpenseRate, filters]);
+  const dailyExpenseRate = useSelector((state: RootState) => state.db.dailyExpenseRate);
+  const { gfs, foremen } = useSelector(selectCrewMetrics);
+  const gfData = gfs.toSorted((a, b) => b.margin - a.margin);
+  const foremanData = foremen.toSorted((a, b) => b.margin - a.margin);
 
   return (
     <motion.div

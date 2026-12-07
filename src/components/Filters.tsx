@@ -6,9 +6,12 @@ import { Settings2, ChevronDown, RefreshCw, Sparkles, X, Search, Hash } from 'lu
 import { motion, AnimatePresence } from 'framer-motion';
 import { DatasetActionsModal } from './DatasetActionsModal';
 
-export const Filters: React.FC = () => {
+export const Filters: React.FC<{ activeTab: 'dashboard' | 'timesheet' }> = ({ activeTab }) => {
   const dispatch = useDispatch();
   const filters = useSelector((state: RootState) => state.filters);
+  const role = useSelector((state: RootState) => state.auth.currentUser?.role);
+  const dateLabel = activeTab === 'timesheet' ? 'Shift Date Range'
+    : role === 'Employee' ? 'Work Order / Shift Date Range' : 'Coupa Invoice Created Date Range';
   const { workOrders, invoices, laborEntries } = useSelector((state: RootState) => state.db);
   const [isOpen, setIsOpen] = useState(false);
   const [isWoOpen, setIsWoOpen] = useState(false);
@@ -137,13 +140,13 @@ export const Filters: React.FC = () => {
       <div className="flex flex-col gap-1">
         <label
           className="text-[10px] font-bold uppercase tracking-wide text-slate-500"
-          title="Work orders: Fulcrum completion date (need date if not completed; never Last Updated). Invoices: Coupa created date. Timesheets: shift date."
         >
-          Date Range (WO Completed · Invoice Created)
+          {dateLabel}
         </label>
         <div className="flex items-center gap-2">
           <input
             type="date"
+            aria-label={`${dateLabel} start`}
             value={filters.startDate || ''}
             onChange={(e) => dispatch(setFilters({ startDate: e.target.value || null }))}
             className="px-2 py-1.5 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-sans"
@@ -151,6 +154,7 @@ export const Filters: React.FC = () => {
           <span className="text-slate-400">–</span>
           <input
             type="date"
+            aria-label={`${dateLabel} end`}
             value={filters.endDate || ''}
             onChange={(e) => dispatch(setFilters({ endDate: e.target.value || null }))}
             className="px-2 py-1.5 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 font-sans"
