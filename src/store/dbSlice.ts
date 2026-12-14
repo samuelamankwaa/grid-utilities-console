@@ -39,7 +39,6 @@ export interface DbState {
   laborEntries: LaborEntry[];
   laborRateCategories: LaborRateCategory[];
   overrides: Record<string, { add_amount: number; remove_amount: number; profit_margin_override?: number }>;
-  dailyExpenseRate: number;
   reconciliationSummary: ReconciliationSummary | null;
   status: 'idle' | 'loading' | 'succeeded' | 'failed';
   /** Employee position overrides keyed by normalized employee key (DB is the source of truth). */
@@ -181,7 +180,6 @@ const initialState: DbState = {
   laborEntries: [],
   laborRateCategories: DEFAULT_LABOR_RATE_CATEGORIES,
   overrides: loadPersistedOverrides(),
-  dailyExpenseRate: 5800,
   reconciliationSummary: null,
   status: 'idle',
   employeePositions: {},

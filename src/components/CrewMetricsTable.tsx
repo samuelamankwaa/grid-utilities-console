@@ -100,7 +100,7 @@ export const CrewMetricsTable: React.FC = () => {
             <th className="py-3 px-4 font-semibold text-right">WOs</th>
             <th className="py-3 px-4 font-semibold text-right">Hours Worked</th>
             {!isEmployee && <th className="py-3 px-4 font-semibold text-right">Revenue</th>}
-            {!isEmployee && <th className="py-3 px-4 font-semibold text-right">Expense</th>}
+            {!isEmployee && <th className="py-3 px-4 font-semibold text-right">Labor Cost</th>}
             {isSupervisor && <th className="py-3 px-4 font-semibold text-right">Margin</th>}
           </tr>
         </thead>

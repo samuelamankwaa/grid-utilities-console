@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Provider } from 'react-redux';
 import { describe, expect, it } from 'vitest';
 import { selectCrewMetrics } from '../store/crewMetricsSelectors';
+import { selectDashboardLabor, selectDashboardMarginByDate } from '../store/selectors';
 import filtersReducer, { setFilters } from '../store/filtersSlice';
 import type { RootState } from '../store/store';
 import { LaborEntrySchema, WorkOrderSchema } from '../types/schemas';
@@ -41,7 +42,7 @@ describe('crew and timesheet reporting', () => {
     const store = configureStore({
       reducer: {
         filters: filtersReducer,
-        db: () => ({ workOrders, laborEntries, invoices: [], dailyExpenseRate: 5800, laborRateCategories: [], employeePositions: {} }),
+        db: () => ({ workOrders, laborEntries, invoices: [], laborRateCategories: [], employeePositions: {} }),
         auth: () => ({ currentUser: { role: 'Employee' } }),
       },
     });
@@ -68,12 +69,12 @@ describe('crew and timesheet reporting', () => {
     }));
 
     const shifts = [
-      { work_order_number: '10', shift_date: '11/1/2026', shift_hours: 7.5 },
-      { work_order_number: '11', shift_date: 'unavailable', start_date: '2026-11-15', shift_hours: 4.25 },
-      { work_order_number: '11', shift_date: '2026-11-16', shift_hours: 50 },
-      { work_order_number: '12', shift_date: '2026-11-15', shift_hours: 8 },
+      { work_order_number: '10', shift_date: '11/1/2026', shift_hours: 7.5, line_labor_cost: 200 },
+      { work_order_number: '11', shift_date: 'unavailable', start_date: '2026-11-15', shift_hours: 4.25, line_labor_cost: 120 },
+      { work_order_number: '11', shift_date: '2026-11-16', shift_hours: 50, line_labor_cost: 1300 },
+      { work_order_number: '12', shift_date: '2026-11-15', shift_hours: 8, line_labor_cost: 250 },
     ].map((row) => LaborEntrySchema.parse({
-      ...row, employee_name: 'Field Worker', hourly_rate: 25, line_labor_cost: 0,
+      ...row, employee_name: 'Field Worker', hourly_rate: 25,
     }));
 
     const invoices = runSyntheticJoin([
@@ -82,6 +83,7 @@ describe('crew and timesheet reporting', () => {
       { id: 'c', invoice_number: '3', work_order_number: '10', created_date: '2026-11-15T23:59:59Z', total: 9000 },
       { id: 'd', invoice_number: '4', work_order_number: '10', created_date: '2026-10-31', total: 1400 },
       { id: 'e', invoice_number: '5', work_order_number: '10', created_date: '2026-11-16', total: 4000 },
+      { id: 'f', invoice_number: '6', work_order_number: '20', created_date: '2026-11-17', total: 600 },
     ], orders);
     invoices.push({ ...invoices[0], invoice_number: 'missing-date', work_order_number: '12',
       created_date: null, created_at: '2026-11-12T15:00:00Z', total: 2000 });
@@ -89,7 +91,6 @@ describe('crew and timesheet reporting', () => {
       workOrders: orders,
       laborEntries: shifts,
       invoices,
-      dailyExpenseRate: 5800,
       laborRateCategories: [],
       employeePositions: {},
       employeePositionsLoadError: null,
@@ -110,17 +111,27 @@ describe('crew and timesheet reporting', () => {
 
     store.dispatch(setFilters({ startDate: '2026-11-01', endDate: '2026-11-15' }));
     expect(metrics().foremen).toEqual([
-      expect.objectContaining({ name: 'Alex', wos: 2, hours: 61.75, revenue: 19400.25, expense: 11600, margin: 7800.25 }),
+      expect.objectContaining({ name: 'Alex', wos: 2, hours: 61.75, revenue: 19400.25, expense: 1620, margin: 17780.25 }),
     ]);
     expect(metrics().gfs).toEqual([
-      expect.objectContaining({ name: 'Casey', wos: 2, hours: 61.75, revenue: 19400.25, expense: 11600, margin: 7800.25 }),
+      expect.objectContaining({ name: 'Casey', wos: 2, hours: 61.75, revenue: 19400.25, expense: 1620, margin: 17780.25 }),
+    ]);
+    expect(selectDashboardMarginByDate(store.getState())).toEqual([
+      { date: '2026-11-01', revenue: 10400.25, laborCost: 1620, margin: 8780.25 },
+      { date: '2026-11-15', revenue: 9000, laborCost: 0, margin: 9000 },
     ]);
 
     store.dispatch(setFilters({ startDate: '2026-11-15', endDate: '2026-11-15' }));
     expect(metrics().foremen).toContainEqual(
-      expect.objectContaining({ name: 'Alex', wos: 1, hours: 7.5, revenue: 9000, expense: 5800, margin: 3200 })
+      expect.objectContaining({ name: 'Alex', wos: 1, hours: 7.5, revenue: 9000, expense: 200, margin: 8800 })
     );
     const crew = renderToStaticMarkup(<Provider store={store}><CrewMetricsTable /></Provider>);
-    expect(crew).toContain('$3,200.00');
+    expect(crew).toContain('$8,800.00');
+
+    store.dispatch(setFilters({ startDate: '2026-11-17', endDate: '2026-11-17' }));
+    expect(selectDashboardLabor(store.getState())).toEqual([]);
+    expect(metrics().foremen).toEqual([
+      expect.objectContaining({ name: 'Morgan', hours: 0, revenue: 600, expense: 0, margin: 600 }),
+    ]);
   });
 });

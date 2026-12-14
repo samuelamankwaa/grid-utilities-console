@@ -3,9 +3,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { RootState, AppDispatch } from '../store/store';
 import { saveOverrideThunk } from '../store/dbSlice';
 import { getFilterFingerprint, formatHours } from '../utils/helpers';
-import { selectDashboardActivity } from '../store/selectors';
-import { selectCrewMetrics } from '../store/crewMetricsSelectors';
-import { useLaborCost } from '../hooks/useLaborCost';
+import { selectDashboardActivity, selectDashboardLabor } from '../store/selectors';
 import { Pencil, CheckCircle, Clock, DollarSign } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -14,8 +12,7 @@ export const Kpis: React.FC = () => {
   const filters = useSelector((state: RootState) => state.filters);
   const overrides = useSelector((state: RootState) => state.db.overrides);
   const { workOrders: filteredWO, invoices: filteredInvoices, labor: filteredLabor } = useSelector(selectDashboardActivity);
-  const { foremen } = useSelector(selectCrewMetrics);
-  const { getBreakdown } = useLaborCost();
+  const pricedLabor = useSelector(selectDashboardLabor);
   const { currentUser } = useSelector((state: RootState) => state.auth);
 
   const role = currentUser?.role || 'Supervisor';
@@ -38,14 +35,11 @@ export const Kpis: React.FC = () => {
   const invoiceCount = filteredInvoices.length;
   const avgInvoice = invoiceCount > 0 ? invoicedAmount / invoiceCount : 0;
 
-  const baseExpense = foremen.reduce((sum, row) => sum + row.expense, 0);
-  const foremanBookedDays = foremen.reduce((sum, row) => sum + row.bookedDays, 0);
-
   // Base Labor Cost: regular + OT + DT + Benefits across matching shifts, with employee
   // position overrides applied (utils/laborCost.ts).
   const baseLaborCost = useMemo(() => {
-    return filteredLabor.reduce((sum, e) => sum + getBreakdown(e).totalCost, 0);
-  }, [filteredLabor, getBreakdown]);
+    return pricedLabor.reduce((sum, { cost }) => sum + cost, 0);
+  }, [pricedLabor]);
 
   const totalLaborHours = useMemo(() => {
     return filteredLabor.reduce((sum, e) => sum + (e.shift_hours || 0), 0);
@@ -66,9 +60,7 @@ export const Kpis: React.FC = () => {
   const currentAdd = addExpense !== '' && !isNaN(parseFloat(addExpense)) ? parseFloat(addExpense) : (activeOverride.add_amount || 0);
   const currentRemove = removeExpense !== '' && !isNaN(parseFloat(removeExpense)) ? parseFloat(removeExpense) : (activeOverride.remove_amount || 0);
 
-  // Use actual labor cost if timesheets are present; otherwise fallback to standard daily expense rate
-  const effectiveBaseLabor = baseLaborCost > 0 ? baseLaborCost : baseExpense;
-  const totalLaborCost = effectiveBaseLabor + currentAdd - currentRemove;
+  const totalLaborCost = baseLaborCost + currentAdd - currentRemove;
   const computedMargin = invoicedAmount - totalLaborCost;
   const profitMargin: number = (activeOverride.profit_margin_override !== null && activeOverride.profit_margin_override !== undefined) ? activeOverride.profit_margin_override : computedMargin;
   const profitMarginPct = invoicedAmount > 0 ? (profitMargin / invoicedAmount) * 100 : 0;
@@ -212,14 +204,12 @@ export const Kpis: React.FC = () => {
         </div>
         <h1 className="text-3xl font-extrabold text-slate-900 my-2">{formatCurrency(totalLaborCost)}</h1>
         <p className="text-[11px] text-slate-500 font-medium mt-1">
-          {baseLaborCost > 0 ? (
+          {filteredLabor.length > 0 ? (
             <span>
               base labor <strong className="text-slate-700 font-mono">{formatCurrency(baseLaborCost)}</strong> · {filteredLabor.length} {filteredLabor.length === 1 ? 'shift' : 'shifts'} ({formatHours(totalLaborHours)})
             </span>
           ) : (
-            <span>
-              base <strong className="text-slate-700 font-mono">{formatCurrency(baseExpense)}</strong> · {foremanBookedDays} foreman-days
-            </span>
+            <span>No matching Connecteam shifts.</span>
           )}
         </p>
 
@@ -274,7 +264,7 @@ export const Kpis: React.FC = () => {
               </div>
             </div>
             <div className="flex items-center justify-between mt-2.5 text-[9px] font-mono text-slate-400">
-              <span>{formatCurrency(effectiveBaseLabor)} + ${currentAdd} - ${currentRemove} = {formatCurrency(totalLaborCost)}</span>
+              <span>{formatCurrency(baseLaborCost)} + ${currentAdd} - ${currentRemove} = {formatCurrency(totalLaborCost)}</span>
               {saveState === 'saving' ? (
                 <span className="text-blue-500 animate-pulse font-semibold">Saving to DB...</span>
               ) : saveState === 'saved' ? (
