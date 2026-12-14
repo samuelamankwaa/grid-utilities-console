@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { RootState, AppDispatch } from '../store/store';
 import { saveOverrideThunk } from '../store/dbSlice';
-import { getFilterFingerprint, formatHours } from '../utils/helpers';
+import { formatCurrency, getFilterFingerprint, formatHours } from '../utils/helpers';
 import { selectDashboardActivity, selectDashboardLabor } from '../store/selectors';
 import { Pencil, CheckCircle, Clock, DollarSign } from 'lucide-react';
 import { motion } from 'framer-motion';
@@ -60,8 +60,8 @@ export const Kpis: React.FC = () => {
   const currentAdd = addExpense !== '' && !isNaN(parseFloat(addExpense)) ? parseFloat(addExpense) : (activeOverride.add_amount || 0);
   const currentRemove = removeExpense !== '' && !isNaN(parseFloat(removeExpense)) ? parseFloat(removeExpense) : (activeOverride.remove_amount || 0);
 
-  const totalLaborCost = baseLaborCost + currentAdd - currentRemove;
-  const computedMargin = invoicedAmount - totalLaborCost;
+  const adjustedLaborExpense = baseLaborCost + currentAdd - currentRemove;
+  const computedMargin = invoicedAmount - adjustedLaborExpense;
   const profitMargin: number = (activeOverride.profit_margin_override !== null && activeOverride.profit_margin_override !== undefined) ? activeOverride.profit_margin_override : computedMargin;
   const profitMarginPct = invoicedAmount > 0 ? (profitMargin / invoicedAmount) * 100 : 0;
 
@@ -81,10 +81,6 @@ export const Kpis: React.FC = () => {
       console.warn('Error saving override to db:', e);
       setSaveState('idle');
     }
-  };
-
-  const formatCurrency = (num: number) => {
-    return '$' + Math.round(num).toLocaleString();
   };
 
   // EMPLOYEE VIEW: Non-financial Operational KPIs only
@@ -202,11 +198,11 @@ export const Kpis: React.FC = () => {
           <p className="text-xs font-bold tracking-wider text-slate-400 uppercase">Total Labor Cost</p>
           <DollarSign className="w-4 h-4 text-emerald-500" />
         </div>
-        <h1 className="text-3xl font-extrabold text-slate-900 my-2">{formatCurrency(totalLaborCost)}</h1>
+        <h1 className="text-3xl font-extrabold text-slate-900 my-2">{formatCurrency(baseLaborCost)}</h1>
         <p className="text-[11px] text-slate-500 font-medium mt-1">
           {filteredLabor.length > 0 ? (
             <span>
-              base labor <strong className="text-slate-700 font-mono">{formatCurrency(baseLaborCost)}</strong> · {filteredLabor.length} {filteredLabor.length === 1 ? 'shift' : 'shifts'} ({formatHours(totalLaborHours)})
+              {filteredLabor.length} {filteredLabor.length === 1 ? 'shift' : 'shifts'} ({formatHours(totalLaborHours)})
             </span>
           ) : (
             <span>No matching Connecteam shifts.</span>
@@ -264,7 +260,7 @@ export const Kpis: React.FC = () => {
               </div>
             </div>
             <div className="flex items-center justify-between mt-2.5 text-[9px] font-mono text-slate-400">
-              <span>{formatCurrency(baseLaborCost)} + ${currentAdd} - ${currentRemove} = {formatCurrency(totalLaborCost)}</span>
+              <span>Adjusted expense for margin {formatCurrency(adjustedLaborExpense)}</span>
               {saveState === 'saving' ? (
                 <span className="text-blue-500 animate-pulse font-semibold">Saving to DB...</span>
               ) : saveState === 'saved' ? (
@@ -335,7 +331,7 @@ export const Kpis: React.FC = () => {
             />
           </div>
           <div className="text-[9px] font-mono text-slate-400 mt-4">
-            {formatCurrency(invoicedAmount)} - {formatCurrency(totalLaborCost)} = {formatCurrency(computedMargin)}
+            {formatCurrency(invoicedAmount)} - {formatCurrency(adjustedLaborExpense)} = {formatCurrency(computedMargin)}
             {(activeOverride.profit_margin_override !== null && activeOverride.profit_margin_override !== undefined) && (
               <span className="text-amber-600 font-semibold"> (Overridden)</span>
             )}

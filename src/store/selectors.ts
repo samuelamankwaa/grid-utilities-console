@@ -66,26 +66,22 @@ export const selectDashboardInvoices = createSelector(
 
 export const selectDashboardActivity = createSelector(
   [
-    selectDashboardInvoices, selectWorkOrders, selectLaborEntries, selectLaborCalcContext,
+    selectDashboardInvoices, selectWorkOrders, selectFilteredLaborEntries,
     (state: RootState) => state.filters, (state: RootState) => state.auth.currentUser?.role,
   ],
-  (invoices, workOrders, labor, { woMap }, filters, role) => {
+  (invoices, workOrders, labor, filters, role) => {
     const hasDateRange = !!(filters.startDate || filters.endDate);
     const useInvoiceDates = hasDateRange && role !== 'Employee';
     const invoicedOrders = new Set(invoices.map(({ number }) => number).filter(Boolean));
 
-    const inScope = (number: string, order: WorkOrder | undefined, activityDate: () => string | null) =>
-      matchesWorkOrderScope(filters, number, order)
-      && (useInvoiceDates ? invoicedOrders.has(number) : !hasDateRange || matchesReportDates(filters, activityDate()));
-
     return {
       invoices,
-      workOrders: workOrders.filter((order) =>
-        inScope(order.work_order_number.trim(), order, () => getWorkOrderReportingDate(order))),
-      labor: labor.filter((entry) => {
-        const number = entry.work_order_number.trim();
-        return inScope(number, woMap.get(number), () => getShiftDate(entry));
+      workOrders: workOrders.filter((order) => {
+        const number = order.work_order_number.trim();
+        return matchesWorkOrderScope(filters, number, order)
+          && (useInvoiceDates ? invoicedOrders.has(number) : !hasDateRange || matchesReportDates(filters, getWorkOrderReportingDate(order)));
       }),
+      labor,
     };
   },
 );
@@ -102,24 +98,18 @@ export const selectDashboardMarginByDate = createSelector(
   [selectDashboardInvoices, selectDashboardLabor],
   (invoices, labor) => {
     const days = new Map<string, { revenue: number; laborCost: number }>();
-    const firstInvoiceDates = new Map<string, string>();
     const getDay = (date: string) => {
       const day = days.get(date) ?? { revenue: 0, laborCost: 0 };
       days.set(date, day);
       return day;
     };
 
-    for (const { invoice, date, number } of invoices) {
-      if (!date) continue;
-      getDay(date).revenue += invoice.total;
-      if (!number) continue;
-      const firstDate = firstInvoiceDates.get(number);
-      if (!firstDate || date < firstDate) firstInvoiceDates.set(number, date);
+    for (const { invoice, date } of invoices) {
+      if (date) getDay(date).revenue += invoice.total;
     }
 
-    // Charge each shift once when the work order has several matching invoices.
     for (const { entry, cost } of labor) {
-      const date = firstInvoiceDates.get(entry.work_order_number.trim()) ?? getShiftDate(entry);
+      const date = getShiftDate(entry);
       if (date) getDay(date).laborCost += cost;
     }
 

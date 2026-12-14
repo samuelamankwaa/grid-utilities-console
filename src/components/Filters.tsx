@@ -11,7 +11,7 @@ export const Filters: React.FC<{ activeTab: 'dashboard' | 'timesheet' }> = ({ ac
   const filters = useSelector((state: RootState) => state.filters);
   const role = useSelector((state: RootState) => state.auth.currentUser?.role);
   const dateLabel = activeTab === 'timesheet' ? 'Shift Date Range'
-    : role === 'Employee' ? 'Work Order / Shift Date Range' : 'Coupa Invoice Created Date Range';
+    : role === 'Employee' ? 'Work Order / Shift Date Range' : 'Invoice / Shift Date Range';
   const { workOrders, invoices, laborEntries } = useSelector((state: RootState) => state.db);
   const [isOpen, setIsOpen] = useState(false);
   const [isWoOpen, setIsWoOpen] = useState(false);

@@ -50,7 +50,7 @@ export const ProfitMarginOverTime: React.FC = () => {
       React.createElement('div', { className: 'flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4' },
         React.createElement('div', null,
           React.createElement('h2', { className: 'text-lg font-bold text-slate-800' }, 'Profit margin over time'),
-          React.createElement('p', { className: 'text-xs text-slate-400 mt-0.5 max-w-xl' }, 'Labor costs are counted on the first matching invoice date per work order, or on the shift date when no dated invoice is available.')
+          React.createElement('p', { className: 'text-xs text-slate-400 mt-0.5 max-w-xl' }, 'Revenue uses Coupa invoice dates. Labor cost uses Connecteam shift dates.')
         ),
         // Custom Legend
         React.createElement('div', { className: 'flex flex-wrap items-center gap-3.5 bg-slate-50 border border-slate-100 rounded-lg p-2 px-3 self-start md:self-auto' },
