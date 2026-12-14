@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { getWorkOrderCrew, selectDashboardInvoices } from '../store/selectors';
+import { selectDashboardMarginByDate } from '../store/selectors';
 import { useSelector } from 'react-redux';
 import { RootState } from '../store/store';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
@@ -24,30 +24,16 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 
 export const ProfitMarginOverTime: React.FC = () => {
   const { startDate, endDate } = useSelector((state: RootState) => state.filters);
-  const invoices = useSelector(selectDashboardInvoices);
-  const dailyExpenseRate = useSelector((state: RootState) => state.db.dailyExpenseRate);
-
+  const days = useSelector(selectDashboardMarginByDate);
   const data = useMemo(() => {
-    const days = new Map<string, { revenue: number; crews: Set<string> }>();
-    for (const { invoice, date, workOrder } of invoices) {
-      if (!date || !workOrder) continue;
-      const day = days.get(date) ?? { revenue: 0, crews: new Set<string>() };
-      const { generalForeman, foreman } = getWorkOrderCrew(workOrder);
-      day.revenue += invoice.total;
-      day.crews.add(JSON.stringify([generalForeman, foreman]));
-      days.set(date, day);
-    }
-    const dates = [...days.keys()].sort();
-    const latest = dates.at(-1);
+    const latest = days.at(-1)?.date;
     const defaultStart = !startDate && !endDate && latest
       ? new Date(Date.parse(latest) - 59 * 86400000).toISOString().slice(0, 10)
       : null;
-    return dates.filter((date) => !defaultStart || date >= defaultStart).map((date) => {
-      const day = days.get(date)!;
-      const margin = day.revenue - day.crews.size * dailyExpenseRate;
-      return { name: date, margin, fill: margin >= 0 ? '#10b981' : '#f43f5e' };
-    });
-  }, [invoices, dailyExpenseRate, startDate, endDate]);
+    return days.filter(({ date }) => !defaultStart || date >= defaultStart).map(({ date, margin }) => ({
+      name: date, margin, fill: margin >= 0 ? '#10b981' : '#f43f5e',
+    }));
+  }, [days, startDate, endDate]);
 
   const formatYAxis = (tick: number) => {
     return '$' + Math.round(tick / 1000) + 'k';
@@ -64,7 +50,7 @@ export const ProfitMarginOverTime: React.FC = () => {
       React.createElement('div', { className: 'flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4' },
         React.createElement('div', null,
           React.createElement('h2', { className: 'text-lg font-bold text-slate-800' }, 'Profit margin over time'),
-          React.createElement('p', { className: 'text-xs text-slate-400 mt-0.5 max-w-xl' }, 'Profit margin by Coupa invoice creation date.')
+          React.createElement('p', { className: 'text-xs text-slate-400 mt-0.5 max-w-xl' }, 'Labor costs are counted on the first matching invoice date per work order, or on the shift date when no dated invoice is available.')
         ),
         // Custom Legend
         React.createElement('div', { className: 'flex flex-wrap items-center gap-3.5 bg-slate-50 border border-slate-100 rounded-lg p-2 px-3 self-start md:self-auto' },

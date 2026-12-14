@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { selectCrewMetrics } from '../store/crewMetricsSelectors';
 import { useSelector } from 'react-redux';
-import { RootState } from '../store/store';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, LabelList, ReferenceLine } from 'recharts';
 import { motion } from 'framer-motion';
 
@@ -110,7 +109,6 @@ const MarginBarList: React.FC<{
 };
 
 export const ServiceMap: React.FC = () => {
-  const dailyExpenseRate = useSelector((state: RootState) => state.db.dailyExpenseRate);
   const { gfs, foremen } = useSelector(selectCrewMetrics);
   const gfData = gfs.toSorted((a, b) => b.margin - a.margin);
   const foremanData = foremen.toSorted((a, b) => b.margin - a.margin);
@@ -125,7 +123,7 @@ export const ServiceMap: React.FC = () => {
       <div className="flex flex-col gap-1">
         <h2 className="text-lg font-semibold text-slate-800 my-0">Profit Margin Performance</h2>
         <p className="text-xs text-slate-500">
-          Margin per General Foreman and Foreman: invoiced revenue minus booked days × ${dailyExpenseRate.toLocaleString()}.
+          Margin per General Foreman and Foreman uses invoiced revenue and Connecteam labor costs.
         </p>
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
