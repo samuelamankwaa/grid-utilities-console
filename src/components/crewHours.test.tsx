@@ -1,15 +1,18 @@
 import { configureStore } from '@reduxjs/toolkit';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Provider } from 'react-redux';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { selectCrewMetrics } from '../store/crewMetricsSelectors';
 import { selectDashboardLabor, selectDashboardMarginByDate } from '../store/selectors';
 import filtersReducer, { setFilters } from '../store/filtersSlice';
 import type { RootState } from '../store/store';
 import { LaborEntrySchema, WorkOrderSchema } from '../types/schemas';
-import { runSyntheticJoin } from '../utils/helpers';
+import { getFilterFingerprint, runSyntheticJoin } from '../utils/helpers';
 import { CrewMetricsTable } from './CrewMetricsTable';
+import { Kpis } from './Kpis';
 import TimesheetTab from './TimesheetTab';
+
+vi.mock('../utils/supabaseClient', () => ({ supabase: {} }));
 
 const workOrders = [
   WorkOrderSchema.parse({
@@ -58,7 +61,7 @@ describe('crew and timesheet reporting', () => {
     expect(timesheets).toMatch(/>11\.75 hrs<\/h1>/);
   });
 
-  it('uses the inclusive Coupa date range to select invoices, orders, and linked hours in both crew rollups', () => {
+  it('shows the same labor total on both tabs using shift dates and filters revenue by invoice date', () => {
     const orders = [
       { number: '10', foreman: 'Alex', gf: 'Casey', date: '2026-11-01' },
       { number: '11', foreman: 'Alex', gf: 'Casey', date: '2026-10-31' },
@@ -72,7 +75,7 @@ describe('crew and timesheet reporting', () => {
       { work_order_number: '10', shift_date: '11/1/2026', shift_hours: 7.5, line_labor_cost: 200 },
       { work_order_number: '11', shift_date: 'unavailable', start_date: '2026-11-15', shift_hours: 4.25, line_labor_cost: 120 },
       { work_order_number: '11', shift_date: '2026-11-16', shift_hours: 50, line_labor_cost: 1300 },
-      { work_order_number: '12', shift_date: '2026-11-15', shift_hours: 8, line_labor_cost: 250 },
+      { work_order_number: '12', shift_date: '2026-11-15', shift_hours: 8, line_labor_cost: 250.45 },
     ].map((row) => LaborEntrySchema.parse({
       ...row, employee_name: 'Field Worker', hourly_rate: 25,
     }));
@@ -106,27 +109,37 @@ describe('crew and timesheet reporting', () => {
       isLoading: false,
       authError: null,
     };
-    const store = configureStore({ reducer: { filters: filtersReducer, db: () => db, auth: () => auth } });
+    const filters = filtersReducer(undefined, setFilters({ startDate: '2026-11-01', endDate: '2026-11-15' }));
+    db.overrides[getFilterFingerprint(filters)] = { add_amount: 50, remove_amount: 0 };
+    const store = configureStore({
+      reducer: { filters: filtersReducer, db: () => db, auth: () => auth },
+      preloadedState: { filters, db, auth },
+    });
     const metrics = () => selectCrewMetrics(store.getState());
 
-    store.dispatch(setFilters({ startDate: '2026-11-01', endDate: '2026-11-15' }));
     expect(metrics().foremen).toEqual([
-      expect.objectContaining({ name: 'Alex', wos: 2, hours: 61.75, revenue: 19400.25, expense: 1620, margin: 17780.25 }),
+      expect.objectContaining({ name: 'Alex', wos: 2, hours: 11.75, revenue: 19400.25, expense: 320, margin: 19080.25 }),
+      expect.objectContaining({ name: 'Avery', wos: 0, hours: 8, revenue: 0, expense: 250.45, margin: -250.45 }),
     ]);
     expect(metrics().gfs).toEqual([
-      expect.objectContaining({ name: 'Casey', wos: 2, hours: 61.75, revenue: 19400.25, expense: 1620, margin: 17780.25 }),
+      expect.objectContaining({ name: 'Casey', wos: 2, hours: 19.75, revenue: 19400.25, expense: 570.45, margin: 19400.25 - 570.45 }),
     ]);
     expect(selectDashboardMarginByDate(store.getState())).toEqual([
-      { date: '2026-11-01', revenue: 10400.25, laborCost: 1620, margin: 8780.25 },
-      { date: '2026-11-15', revenue: 9000, laborCost: 0, margin: 9000 },
+      { date: '2026-11-01', revenue: 10400.25, laborCost: 200, margin: 10200.25 },
+      { date: '2026-11-15', revenue: 9000, laborCost: 370.45, margin: 9000 - 370.45 },
     ]);
+    const dashboard = renderToStaticMarkup(<Provider store={store}><Kpis /></Provider>);
+    const timesheets = renderToStaticMarkup(<Provider store={store}><TimesheetTab /></Provider>);
+    expect(dashboard).toMatch(/>\$570\.45<\/h1>/);
+    expect(timesheets).toMatch(/>\$570\.45<\/h1>/);
+    expect(dashboard).toContain('Adjusted expense for margin $620.45');
 
     store.dispatch(setFilters({ startDate: '2026-11-15', endDate: '2026-11-15' }));
     expect(metrics().foremen).toContainEqual(
-      expect.objectContaining({ name: 'Alex', wos: 1, hours: 7.5, revenue: 9000, expense: 200, margin: 8800 })
+      expect.objectContaining({ name: 'Alex', wos: 1, hours: 4.25, revenue: 9000, expense: 120, margin: 8880 })
     );
     const crew = renderToStaticMarkup(<Provider store={store}><CrewMetricsTable /></Provider>);
-    expect(crew).toContain('$8,800.00');
+    expect(crew).toContain('$8,880.00');
 
     store.dispatch(setFilters({ startDate: '2026-11-17', endDate: '2026-11-17' }));
     expect(selectDashboardLabor(store.getState())).toEqual([]);
