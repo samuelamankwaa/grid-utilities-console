@@ -160,5 +160,15 @@ describe('crew and timesheet reporting', () => {
       expect.objectContaining({ name: 'Taylor', wos: 1, hours: 7, revenue: 1000, expense: 200, margin: 800 }),
     ]);
     expect(metrics().foremen).toHaveLength(2);
+
+    store.dispatch(setFilters({ startDate: '2026-11-15', endDate: '2026-11-15', foreman: ['Alex'] }));
+    expect(selectCrewPerformanceMetrics(store.getState()).foremen).toEqual([
+      expect.objectContaining({ name: 'Alex', gf: 'Casey', hours: 4.25, expense: 120 }),
+    ]);
+
+    store.dispatch(setFilters({ startDate: '2026-11-16', endDate: '2026-11-16' }));
+    expect(selectCrewPerformanceMetrics(store.getState()).foremen).toEqual([
+      expect.objectContaining({ name: 'Alex', hours: 57, expense: 1500 }),
+    ]);
   });
 });
