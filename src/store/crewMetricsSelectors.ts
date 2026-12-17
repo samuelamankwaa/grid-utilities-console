@@ -72,3 +72,26 @@ export const selectCrewMetrics = createSelector(
     return { gfs: [...generalForemen.values()], foremen: foremanRows };
   }
 );
+
+export const selectCrewPerformanceMetrics = createSelector(
+  [selectCrewMetrics],
+  ({ gfs, foremen }) => {
+    const foremenByName = new Map<string, CrewMetrics>();
+    for (const row of foremen) {
+      const total = foremenByName.get(row.name);
+      if (!total) {
+        foremenByName.set(row.name, { ...row, key: row.name });
+        continue;
+      }
+
+      total.gf = undefined;
+      total.wos += row.wos;
+      total.hours += row.hours;
+      total.revenue += row.revenue;
+      total.expense += row.expense;
+      total.margin += row.margin;
+    }
+
+    return { gfs, foremen: [...foremenByName.values()] };
+  }
+);
