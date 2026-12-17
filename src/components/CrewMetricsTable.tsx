@@ -3,13 +3,13 @@ import { formatCurrency, formatHours } from '../utils/helpers';
 import { useSelector, useDispatch } from 'react-redux';
 import { RootState, AppDispatch } from '../store/store';
 import { setFilters } from '../store/filtersSlice';
-import { selectCrewMetrics, type CrewMetrics } from '../store/crewMetricsSelectors';
+import { selectCrewPerformanceMetrics, type CrewMetrics } from '../store/crewMetricsSelectors';
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
 
 export const CrewMetricsTable: React.FC = () => {
   const dispatch = useDispatch<AppDispatch>();
   const filters = useSelector((state: RootState) => state.filters);
-  const metrics = useSelector(selectCrewMetrics);
+  const metrics = useSelector(selectCrewPerformanceMetrics);
   const { currentUser } = useSelector((state: RootState) => state.auth);
 
   const role = currentUser?.role || 'Supervisor';
@@ -39,10 +39,10 @@ export const CrewMetricsTable: React.FC = () => {
   }, [currentRows, startIndex, endIndex]);
 
   const handleRowClick = (row: CrewMetrics) => {
-    if (!row.gf) {
+    if (viewMode === 'General Foreman') {
       dispatch(setFilters({ generalForeman: row.name, foreman: [] }));
     } else {
-      dispatch(setFilters({ generalForeman: row.gf, foreman: [row.name] }));
+      dispatch(setFilters({ generalForeman: row.gf ?? filters.generalForeman, foreman: [row.name] }));
     }
   };
 
@@ -58,6 +58,12 @@ export const CrewMetricsTable: React.FC = () => {
           </p>
         </div>
         <div className="flex items-center gap-3">
+          {filters.generalForeman === 'All crews' && filters.foreman.length > 0 && (
+            <button type="button" onClick={() => dispatch(setFilters({ foreman: [] }))}
+              className="rounded-md px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50">
+              Clear foreman filter
+            </button>
+          )}
           <div className="flex bg-slate-100 p-0.5 rounded-xl border border-slate-200">
             <button
               onClick={() => setViewMode('General Foreman')}

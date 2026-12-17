@@ -2,7 +2,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Provider } from 'react-redux';
 import { describe, expect, it, vi } from 'vitest';
-import { selectCrewMetrics } from '../store/crewMetricsSelectors';
+import { selectCrewMetrics, selectCrewPerformanceMetrics } from '../store/crewMetricsSelectors';
 import { selectDashboardLabor, selectDashboardMarginByDate } from '../store/selectors';
 import filtersReducer, { setFilters } from '../store/filtersSlice';
 import type { RootState } from '../store/store';
@@ -67,6 +67,7 @@ describe('crew and timesheet reporting', () => {
       { number: '11', foreman: 'Alex', gf: 'Casey', date: '2026-10-31' },
       { number: '12', foreman: 'Avery', gf: 'Casey', date: '2026-11-15' },
       { number: '20', foreman: 'Morgan', gf: 'Taylor', date: '2026-10-01' },
+      { number: '21', foreman: 'Alex', gf: 'Taylor', date: '2026-11-16' },
     ].map(({ number, foreman, gf, date }) => WorkOrderSchema.parse({
       work_order_number: number, foreman, general_foreman: gf, date_work_completed: date,
     }));
@@ -76,6 +77,7 @@ describe('crew and timesheet reporting', () => {
       { work_order_number: '11', shift_date: 'unavailable', start_date: '2026-11-15', shift_hours: 4.25, line_labor_cost: 120 },
       { work_order_number: '11', shift_date: '2026-11-16', shift_hours: 50, line_labor_cost: 1300 },
       { work_order_number: '12', shift_date: '2026-11-15', shift_hours: 8, line_labor_cost: 250.45 },
+      { work_order_number: '21', shift_date: '2026-11-16', shift_hours: 7, line_labor_cost: 200 },
     ].map((row) => LaborEntrySchema.parse({
       ...row, employee_name: 'Field Worker', hourly_rate: 25,
     }));
@@ -87,6 +89,7 @@ describe('crew and timesheet reporting', () => {
       { id: 'd', invoice_number: '4', work_order_number: '10', created_date: '2026-10-31', total: 1400 },
       { id: 'e', invoice_number: '5', work_order_number: '10', created_date: '2026-11-16', total: 4000 },
       { id: 'f', invoice_number: '6', work_order_number: '20', created_date: '2026-11-17', total: 600 },
+      { id: 'g', invoice_number: '7', work_order_number: '21', created_date: '2026-11-16', total: 1000 },
     ], orders);
     invoices.push({ ...invoices[0], invoice_number: 'missing-date', work_order_number: '12',
       created_date: null, created_at: '2026-11-12T15:00:00Z', total: 2000 });
@@ -146,5 +149,16 @@ describe('crew and timesheet reporting', () => {
     expect(metrics().foremen).toEqual([
       expect.objectContaining({ name: 'Morgan', hours: 0, revenue: 600, expense: 0, margin: 600 }),
     ]);
+
+    store.dispatch(setFilters({ startDate: '2026-11-16', endDate: '2026-11-16' }));
+    const tableMetrics = selectCrewPerformanceMetrics(store.getState());
+    expect(tableMetrics.foremen).toEqual([
+      expect.objectContaining({ name: 'Alex', wos: 2, hours: 57, revenue: 5000, expense: 1500, margin: 3500 }),
+    ]);
+    expect(tableMetrics.gfs).toEqual([
+      expect.objectContaining({ name: 'Casey', wos: 1, hours: 50, revenue: 4000, expense: 1300, margin: 2700 }),
+      expect.objectContaining({ name: 'Taylor', wos: 1, hours: 7, revenue: 1000, expense: 200, margin: 800 }),
+    ]);
+    expect(metrics().foremen).toHaveLength(2);
   });
 });
