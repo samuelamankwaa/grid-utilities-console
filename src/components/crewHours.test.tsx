@@ -41,6 +41,50 @@ const laborEntries = [
 }));
 
 describe('crew and timesheet reporting', () => {
+  it('combines the verified Tyler spellings and identifies crews without linked shifts', () => {
+    const orders = [
+      ['40', 'Tyler Poldevart', 'Casey'],
+      ['41', 'Tyler Poldervart', 'Morgan'],
+      ['42', 'Jake Cleveland', 'Morgan'],
+    ].map(([number, foreman, generalForeman]) => WorkOrderSchema.parse({
+      work_order_number: number, foreman, general_foreman: generalForeman,
+    }));
+    const shifts = [
+      { work_order_number: '41', shift_date: '2026-11-13', shift_hours: 10, line_labor_cost: 1566.9 },
+      { work_order_number: '41', shift_date: '2026-11-04', shift_hours: 10, line_labor_cost: 879.3 },
+      { work_order_number: 'UNKNOWN', shift_date: '2026-11-13', shift_hours: 11, line_labor_cost: 900 },
+    ].map((row) => LaborEntrySchema.parse({ ...row, employee_name: 'Tyler Poldevart', hourly_rate: 57.3 }));
+    const invoices = runSyntheticJoin([
+      { invoice_number: '40', work_order_number: '40', created_date: '2026-11-13', total: 2000 },
+      { invoice_number: '41', work_order_number: '41', created_date: '2026-11-13', total: 3000 },
+    ], orders);
+    const db: RootState['db'] = {
+      workOrders: orders, laborEntries: shifts, invoices, laborRateCategories: [], employeePositions: {},
+      employeePositionsLoadError: null, overrides: {}, reconciliationSummary: null, status: 'succeeded',
+    };
+    const auth: RootState['auth'] = {
+      currentUser: { id: 'supervisor', email: 'supervisor@example.com', name: 'Supervisor', role: 'Supervisor', createdAt: '2026-11-01' },
+      previewRole: null, isAuthenticated: true, isCheckingSession: false, isLoading: false, authError: null,
+    };
+    const store = configureStore({
+      reducer: { filters: filtersReducer, db: () => db, auth: () => auth },
+    });
+    const metrics = () => selectCrewPerformanceMetrics(store.getState()).foremen;
+    expect(metrics()).toEqual([
+      expect.objectContaining({ name: 'Tyler Poldevart', wos: 2, shifts: 2, hours: 20, expense: 2446.2, revenue: 5000, margin: 2553.8,
+        filterNames: ['Tyler Poldevart', 'Tyler Poldervart'] }),
+      expect.objectContaining({ name: 'Jake Cleveland', wos: 1, shifts: 0, hours: 0, expense: 0 }),
+      expect.objectContaining({ name: 'Unassigned Foreman', shifts: 1, hours: 11, expense: 900 }),
+    ]);
+    const crew = renderToStaticMarkup(<Provider store={store}><CrewMetricsTable /></Provider>);
+    expect(crew).toMatch(/Jake Cleveland.*?No linked shifts/);
+
+    store.dispatch(setFilters({ foreman: metrics()[0].filterNames, startDate: '2026-11-13', endDate: '2026-11-13' }));
+    expect(metrics()).toEqual([
+      expect.objectContaining({ name: 'Tyler Poldevart', wos: 2, shifts: 1, hours: 10, expense: 1566.9 }),
+    ]);
+  });
+
   it('keeps shift-date filtering for employee dashboard and timesheet users without invoice access', () => {
     const store = configureStore({
       reducer: {

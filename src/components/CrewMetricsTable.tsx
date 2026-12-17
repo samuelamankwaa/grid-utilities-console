@@ -38,12 +38,11 @@ export const CrewMetricsTable: React.FC = () => {
     return currentRows.slice(startIndex, endIndex);
   }, [currentRows, startIndex, endIndex]);
 
-  const handleRowClick = (row: CrewMetrics) => {
-    if (viewMode === 'General Foreman') {
-      dispatch(setFilters({ generalForeman: row.name, foreman: [] }));
+  const handleRowClick = (row: CrewMetrics & { filterNames?: string[] }) => {
+    if (row.filterNames) {
+      dispatch(setFilters({ foreman: row.filterNames }));
     } else {
-      // A foreman may appear under different general foremen in another date range.
-      dispatch(setFilters({ foreman: [row.name] }));
+      dispatch(setFilters({ generalForeman: row.name, foreman: [] }));
     }
   };
 
@@ -120,7 +119,12 @@ export const CrewMetricsTable: React.FC = () => {
             >
               <td className="py-3 px-4 font-bold text-slate-800">{row.name}</td>
               <td className="py-3 px-4 text-right font-mono">{row.wos}</td>
-              <td className="py-3 px-4 text-right font-mono">{formatHours(row.hours)}</td>
+              <td className="py-3 px-4 text-right font-mono">
+                {formatHours(row.hours)}
+                {row.shifts === 0 && (
+                  <span className="block font-sans text-[10px] text-slate-500">No linked shifts</span>
+                )}
+              </td>
               {!isEmployee && <td className="py-3 px-4 text-right font-mono">{formatCurrency(row.revenue)}</td>}
               {!isEmployee && <td className="py-3 px-4 text-right font-mono text-red-600">{formatCurrency(row.expense)}</td>}
               {isSupervisor && (
