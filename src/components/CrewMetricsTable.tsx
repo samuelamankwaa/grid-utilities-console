@@ -42,7 +42,8 @@ export const CrewMetricsTable: React.FC = () => {
     if (viewMode === 'General Foreman') {
       dispatch(setFilters({ generalForeman: row.name, foreman: [] }));
     } else {
-      dispatch(setFilters({ generalForeman: row.gf ?? filters.generalForeman, foreman: [row.name] }));
+      // A foreman may appear under different general foremen in another date range.
+      dispatch(setFilters({ foreman: [row.name] }));
     }
   };
 
