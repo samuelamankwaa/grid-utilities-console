@@ -42,6 +42,48 @@ const laborEntries = [
 }));
 
 describe('crew and timesheet reporting', () => {
+  it('attributes shifts only to a single source foreman on the same unassigned order and date', () => {
+    const orders = [
+      { work_order_number: '10', general_foreman: 'Casey' },
+      { work_order_number: '20', general_foreman: 'Casey', foreman: 'Assigned Foreman' },
+    ].map((row) => WorkOrderSchema.parse(row));
+    const shifts = [
+      ['10', '11/1/2026', 'Robert Renteria', 'Foreman', 2, 100],
+      ['10', '2026-11-01', ' Robert  Renteria ', 'foreman', 1, 50],
+      ['10', '2026-11-01', 'Field Worker', 'Groundman', 3, 150],
+      ['10', '2026-11-01', 'General Lead', 'General Foreman', 4, 200],
+      ['10', '2026-11-02', 'Robert Renteria', 'Foreman', 5, 250],
+      ['10', '2026-11-02', 'Avery', 'Foreman', 6, 300],
+      ['10', '2026-11-03', 'Field Worker', null, 7, 350],
+      ['20', '2026-11-01', 'Avery', 'Foreman', 8, 400],
+      ['UNKNOWN', '2026-11-01', 'Avery', 'Foreman', 9, 450],
+      ['30', '2026-11-01', 'Avery', 'Foreman', 10, 500],
+    ].map(([number, date, name, position, hours, cost]) => LaborEntrySchema.parse({
+      work_order_number: number, shift_date: date, employee_name: name, source_position: position,
+      shift_hours: hours, hourly_rate: 50, line_labor_cost: cost, role_category: 'Foreman',
+    }));
+    const db: RootState['db'] = {
+      workOrders: orders, laborEntries: shifts, invoices: [], laborRateCategories: [], employeePositions: {},
+      employeePositionsLoadError: null, overrides: {}, reconciliationSummary: null, status: 'succeeded',
+    };
+    const auth: RootState['auth'] = {
+      currentUser: null, previewRole: null, isAuthenticated: false, isCheckingSession: false, isLoading: false, authError: null,
+    };
+    const store = configureStore({ reducer: { filters: filtersReducer, db: () => db, auth: () => auth } });
+    const metrics = () => selectCrewPerformanceMetrics(store.getState()).foremen;
+    const inferred = metrics().find(({ name }) => name === 'Robert "RJ" Renteria');
+    expect(inferred).toMatchObject({ wos: 0, shifts: 4, hours: 10, expense: 500, revenue: 0 });
+    expect(metrics().find(({ name }) => name === 'Assigned Foreman')).toMatchObject({ hours: 8, expense: 400 });
+    expect(metrics().find(({ name }) => name === 'Unassigned Foreman')).toMatchObject({ wos: 1, hours: 37, expense: 1850 });
+
+    store.dispatch(setFilters({ foreman: inferred!.filterNames, startDate: '2026-11-01', endDate: '2026-11-02' }));
+    expect(metrics()).toEqual([expect.objectContaining({ name: 'Robert "RJ" Renteria', hours: 10, expense: 500 })]);
+    expect(selectDashboardLabor(store.getState())).toHaveLength(4);
+    const timesheet = renderToStaticMarkup(<Provider store={store}><TimesheetTab /></Provider>);
+    expect(timesheet).toContain('10.0 hrs');
+    expect(timesheet).toContain('$500.00');
+  });
+
   it('groups foremen consistently in the table and chart and identifies crews without linked shifts', () => {
     const orders = [
       ['40', 'Tyler Poldevart', 'Casey'],

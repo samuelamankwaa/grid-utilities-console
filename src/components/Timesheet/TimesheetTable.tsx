@@ -10,7 +10,8 @@ import {
   ChevronsRight,
   X,
 } from 'lucide-react';
-import { LaborEntry, WorkOrder } from '../../types/schemas';
+import { LaborEntry } from '../../types/schemas';
+import type { selectShiftCrew } from '../../store/selectors';
 import { formatCurrency, formatHours } from '../../utils/helpers';
 import { getRoleDisplayName, getRoleCategoryBadge } from './timesheetHelpers';
 import { LaborBreakdownResolver } from '../../hooks/useLaborCost';
@@ -20,7 +21,7 @@ interface TimesheetTableProps {
   paginatedEntries: LaborEntry[];
   totalFilteredCount: number;
   uniqueHeadcount: number;
-  woMap: Map<string, WorkOrder>;
+  getShiftCrew: ReturnType<typeof selectShiftCrew>;
   getBreakdown: LaborBreakdownResolver;
   searchQuery: string;
   onSearchChange: (q: string) => void;
@@ -42,7 +43,7 @@ export const TimesheetTable: React.FC<TimesheetTableProps> = ({
   paginatedEntries,
   totalFilteredCount,
   uniqueHeadcount,
-  woMap,
+  getShiftCrew,
   getBreakdown,
   searchQuery,
   onSearchChange,
@@ -280,7 +281,7 @@ export const TimesheetTable: React.FC<TimesheetTableProps> = ({
         </thead>
         <tbody className="divide-y divide-slate-100">
           {paginatedEntries.map((entry) => {
-            const wo = woMap.get(String(entry.work_order_number || '').trim());
+            const { workOrder, generalForeman, foreman } = getShiftCrew(entry);
             const breakdown = getBreakdown(entry);
             const role = breakdown.role;
             const otH = breakdown.otHours;
@@ -323,10 +324,10 @@ export const TimesheetTable: React.FC<TimesheetTableProps> = ({
                   )}
                 </td>
                 <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
-                  {wo?.general_foreman || <span className="text-slate-400 italic">-</span>}
+                  {workOrder ? generalForeman : <span className="text-slate-400 italic">-</span>}
                 </td>
                 <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
-                  {wo?.foreman || <span className="text-slate-400 italic">-</span>}
+                  {workOrder ? foreman : <span className="text-slate-400 italic">-</span>}
                 </td>
                 <td className="py-3 px-4 whitespace-nowrap">
                   <button

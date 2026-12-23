@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useSelector } from 'react-redux';
 import { RootState } from '../store/store';
-import { getWorkOrderCrew, selectFilteredLaborEntries } from '../store/selectors';
+import { selectFilteredLaborEntries, selectShiftCrew } from '../store/selectors';
 import { LaborEntry } from '../types/schemas';
 import { Clock } from 'lucide-react';
 import { useLaborCost } from '../hooks/useLaborCost';
@@ -14,6 +14,7 @@ export const TimesheetTab: React.FC = () => {
   const filters = useSelector((state: RootState) => state.filters);
   const { laborEntries, laborRateCategories, invoices } = useSelector((state: RootState) => state.db);
   const scopedLaborEntries = useSelector(selectFilteredLaborEntries);
+  const getShiftCrew = useSelector(selectShiftCrew);
   const { currentUser } = useSelector((state: RootState) => state.auth);
 
   // Shared calculation context: role precedence (override → crew → rate) and costs
@@ -43,7 +44,7 @@ export const TimesheetTab: React.FC = () => {
     const query = searchQuery.toLowerCase();
     if (!query) return scopedLaborEntries;
     return scopedLaborEntries.filter((entry) => {
-      const { generalForeman, foreman } = getWorkOrderCrew(woMap.get(entry.work_order_number.trim()));
+      const { generalForeman, foreman } = getShiftCrew(entry);
       return (
         entry.employee_name.toLowerCase().includes(query) ||
         entry.work_order_number.toLowerCase().includes(query) ||
@@ -51,7 +52,7 @@ export const TimesheetTab: React.FC = () => {
         foreman.toLowerCase().includes(query)
       );
     });
-  }, [scopedLaborEntries, woMap, searchQuery]);
+  }, [scopedLaborEntries, getShiftCrew, searchQuery]);
 
   // Filtered entries by role
   const filteredEntries = useMemo(() => {
@@ -72,9 +73,9 @@ export const TimesheetTab: React.FC = () => {
       const b = getBreakdown(e);
       switch (sortField) {
         case 'general_foreman':
-          return woMap.get(String(e.work_order_number || '').trim())?.general_foreman || '';
+          return getShiftCrew(e).generalForeman;
         case 'foreman':
-          return woMap.get(String(e.work_order_number || '').trim())?.foreman || '';
+          return getShiftCrew(e).foreman;
         case 'role_category':
           return b.role;
         case 'hourly_rate':
@@ -108,7 +109,7 @@ export const TimesheetTab: React.FC = () => {
       if (aVal > bVal) return sortOrder === 'asc' ? 1 : -1;
       return 0;
     });
-  }, [filteredEntries, sortField, sortOrder, woMap, getBreakdown]);
+  }, [filteredEntries, sortField, sortOrder, getShiftCrew, getBreakdown]);
 
   // Pagination calculation
   const totalPages = Math.max(1, Math.ceil(sortedEntries.length / pageSize));
@@ -261,7 +262,7 @@ export const TimesheetTab: React.FC = () => {
         paginatedEntries={paginatedEntries}
         totalFilteredCount={filteredEntries.length}
         uniqueHeadcount={uniqueHeadcount}
-        woMap={woMap}
+        getShiftCrew={getShiftCrew}
         getBreakdown={getBreakdown}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}

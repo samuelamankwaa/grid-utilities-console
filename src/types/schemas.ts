@@ -168,6 +168,7 @@ export const LaborEntrySchema = z.object({
   id: z.string().optional(),
   work_order_number: z.union([z.number(), z.string()]).transform((val) => val.toString().trim()).refine((val) => val !== '' && val !== '0', { message: 'Work Order number is required and cannot be empty or 0' }),
   employee_name: z.string().min(1),
+  source_position: z.string().nullish(),
   shift_date: z.string().min(1),
   start_date: z.string().nullable().optional(),
   end_date: z.string().nullable().optional(),

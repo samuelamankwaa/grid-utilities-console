@@ -419,6 +419,7 @@ export const uploadTimesheetThunk = createAsyncThunk(
       return {
         work_order_number: String(e.work_order_number).trim(),
         employee_name: e.employee_name,
+        source_position: e.source_position ?? null,
         shift_date: e.shift_date,
         start_date: e.start_date || e.shift_date,
         end_date: e.end_date || e.shift_date,
