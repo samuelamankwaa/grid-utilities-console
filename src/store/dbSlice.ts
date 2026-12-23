@@ -7,6 +7,8 @@ import {
   LaborEntry,
   LaborRateCategory,
   WorkOrder,
+  type WorkOrderUpload,
+  type MasterJoined,
 } from '../types/schemas';
 import {
   runSyntheticJoin,
@@ -88,6 +90,28 @@ const deduplicateByKey = <T>(items: T[], keyFn: (item: T) => string): T[] => {
     if (key) map.set(key, item);
   });
   return Array.from(map.values());
+};
+
+const getFulcrumRevisionTime = (value?: string | null) => {
+  if (typeof value !== 'string') return -Infinity;
+  // Fulcrum CSVs use "YYYY-MM-DD HH:mm:ss UTC". Accept offset-bearing ISO timestamps too.
+  const normalized = value.trim().replace(/ UTC$/i, 'Z').replace(' ', 'T');
+  if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized)) return -Infinity;
+  const timestamp = Date.parse(normalized);
+  return Number.isFinite(timestamp) ? timestamp : -Infinity;
+};
+
+const prepareWorkOrdersForUpload = (rows: (WorkOrderUpload | MasterJoined)[]) => {
+  const latestByNumber = new Map<string, { row: WorkOrderUpload | MasterJoined; timestamp: number }>();
+  for (const row of rows) {
+    const number = String(row.work_order_number).trim();
+    if (!number) continue;
+    const current = latestByNumber.get(number);
+    const timestamp = getFulcrumRevisionTime(row.server_updated_at);
+    // Keep the last-row fallback when timestamps are tied or unavailable.
+    if (!current || timestamp >= current.timestamp) latestByNumber.set(number, { row, timestamp });
+  }
+  return Array.from(latestByNumber.values(), ({ row }) => formatWorkOrderForUpload(row));
 };
 
 // Fetch all rows from Supabase with automatic pagination (bypasses 1000-row limit).
@@ -304,11 +328,9 @@ export const saveEmployeePositionThunk = createAsyncThunk<
 
 export const uploadWorkOrdersThunk = createAsyncThunk(
   'db/uploadWorkOrders',
-  async (workOrders: any[]) => {
-    const formatted = workOrders.map((wo) => formatWorkOrderForUpload(wo));
-
+  async (workOrders: WorkOrderUpload[]) => {
     try {
-      const deduplicatedWos = deduplicateByKey(formatted, (w) => w.work_order_number);
+      const deduplicatedWos = prepareWorkOrdersForUpload(workOrders);
       await upsertWorkOrders(deduplicatedWos);
       return deduplicatedWos.map(withDerivedCompletionDate);
     } catch (e: any) {
@@ -434,8 +456,10 @@ export const clearUploadedDatasetsThunk = createAsyncThunk('db/clearUploadedData
   if (error) throw new Error(`Could not clear uploaded data: ${error.message}`);
 });
 
-export const uploadJoinedMasterThunk = createAsyncThunk('db/uploadJoinedMaster', async (masterRows: any[]) => {
-  const workOrdersToUpload = masterRows.map((row) => formatWorkOrderForUpload(row));
+type MasterUploadRow = MasterJoined & { dispute_reason?: string | null };
+
+export const uploadJoinedMasterThunk = createAsyncThunk('db/uploadJoinedMaster', async (masterRows: MasterUploadRow[]) => {
+  const workOrdersToUpload = prepareWorkOrdersForUpload(masterRows);
 
   const invoicesToUpload = masterRows
     .filter((row) => row.invoice_number)
@@ -451,8 +475,7 @@ export const uploadJoinedMasterThunk = createAsyncThunk('db/uploadJoinedMaster',
     }));
 
   try {
-    const dedupedWos = deduplicateByKey(workOrdersToUpload, (w) => w.work_order_number);
-    await upsertWorkOrders(dedupedWos);
+    await upsertWorkOrders(workOrdersToUpload);
 
     let invData: any[] = [];
     if (invoicesToUpload.length > 0) {
@@ -461,7 +484,7 @@ export const uploadJoinedMasterThunk = createAsyncThunk('db/uploadJoinedMaster',
       invData = dedupedInvoices;
     }
 
-    return { workOrders: dedupedWos.map(withDerivedCompletionDate), invoices: invData.length > 0 ? invData : invoicesToUpload };
+    return { workOrders: workOrdersToUpload.map(withDerivedCompletionDate), invoices: invData.length > 0 ? invData : invoicesToUpload };
   } catch (_e) {
     return { workOrders: workOrdersToUpload.map(withDerivedCompletionDate), invoices: invoicesToUpload };
   }
