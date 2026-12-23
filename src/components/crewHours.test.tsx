@@ -10,6 +10,7 @@ import { LaborEntrySchema, WorkOrderSchema } from '../types/schemas';
 import { getFilterFingerprint, runSyntheticJoin } from '../utils/helpers';
 import { CrewMetricsTable } from './CrewMetricsTable';
 import { Kpis } from './Kpis';
+import { ServiceMap } from './ServiceMap';
 import TimesheetTab from './TimesheetTab';
 
 vi.mock('../utils/supabaseClient', () => ({ supabase: {} }));
@@ -41,22 +42,25 @@ const laborEntries = [
 }));
 
 describe('crew and timesheet reporting', () => {
-  it('combines the verified Tyler spellings and identifies crews without linked shifts', () => {
+  it('groups foremen consistently in the table and chart and identifies crews without linked shifts', () => {
     const orders = [
       ['40', 'Tyler Poldevart', 'Casey'],
       ['41', 'Tyler Poldervart', 'Morgan'],
       ['42', 'Jake Cleveland', 'Morgan'],
+      ['43', 'Unassigned Foreman', 'Casey'],
     ].map(([number, foreman, generalForeman]) => WorkOrderSchema.parse({
       work_order_number: number, foreman, general_foreman: generalForeman,
     }));
     const shifts = [
       { work_order_number: '41', shift_date: '2026-11-13', shift_hours: 10, line_labor_cost: 1566.9 },
       { work_order_number: '41', shift_date: '2026-11-04', shift_hours: 10, line_labor_cost: 879.3 },
+      { work_order_number: '43', shift_date: '2026-11-13', shift_hours: 8, line_labor_cost: 400 },
       { work_order_number: 'UNKNOWN', shift_date: '2026-11-13', shift_hours: 11, line_labor_cost: 900 },
     ].map((row) => LaborEntrySchema.parse({ ...row, employee_name: 'Tyler Poldevart', hourly_rate: 57.3 }));
     const invoices = runSyntheticJoin([
       { invoice_number: '40', work_order_number: '40', created_date: '2026-11-13', total: 2000 },
       { invoice_number: '41', work_order_number: '41', created_date: '2026-11-13', total: 3000 },
+      { invoice_number: '43', work_order_number: '43', created_date: '2026-11-13', total: 1500 },
     ], orders);
     const db: RootState['db'] = {
       workOrders: orders, laborEntries: shifts, invoices, laborRateCategories: [], employeePositions: {},
@@ -74,10 +78,15 @@ describe('crew and timesheet reporting', () => {
       expect.objectContaining({ name: 'Tyler Poldevart', wos: 2, shifts: 2, hours: 20, expense: 2446.2, revenue: 5000, margin: 2553.8,
         filterNames: ['Tyler Poldevart', 'Tyler Poldervart'] }),
       expect.objectContaining({ name: 'Jake Cleveland', wos: 1, shifts: 0, hours: 0, expense: 0 }),
-      expect.objectContaining({ name: 'Unassigned Foreman', shifts: 1, hours: 11, expense: 900 }),
+      expect.objectContaining({ name: 'Unassigned Foreman', shifts: 2, hours: 19, expense: 1300, margin: 200 }),
     ]);
     const crew = renderToStaticMarkup(<Provider store={store}><CrewMetricsTable /></Provider>);
-    expect(crew).toMatch(/Jake Cleveland.*?No linked shifts/);
+    const jakeRow = crew.split('</tr>').find((row) => row.includes('Jake Cleveland'));
+    expect(jakeRow).toContain('No linked shifts');
+    expect(jakeRow).toContain('aria-label="No linked shifts">—');
+
+    const chart = renderToStaticMarkup(<Provider store={store}><ServiceMap /></Provider>);
+    expect(chart).toMatch(/>Foreman<\/h3><span[^>]*>3 total · sorted by margin/);
 
     store.dispatch(setFilters({ foreman: metrics()[0].filterNames, startDate: '2026-11-13', endDate: '2026-11-13' }));
     expect(metrics()).toEqual([

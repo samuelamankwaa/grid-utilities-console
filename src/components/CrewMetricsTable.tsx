@@ -120,13 +120,18 @@ export const CrewMetricsTable: React.FC = () => {
               <td className="py-3 px-4 font-bold text-slate-800">{row.name}</td>
               <td className="py-3 px-4 text-right font-mono">{row.wos}</td>
               <td className="py-3 px-4 text-right font-mono">
-                {formatHours(row.hours)}
-                {row.shifts === 0 && (
-                  <span className="block font-sans text-[10px] text-slate-500">No linked shifts</span>
+                {row.shifts > 0 ? formatHours(row.hours) : (
+                  <span className="font-sans text-slate-500">No linked shifts</span>
                 )}
               </td>
               {!isEmployee && <td className="py-3 px-4 text-right font-mono">{formatCurrency(row.revenue)}</td>}
-              {!isEmployee && <td className="py-3 px-4 text-right font-mono text-red-600">{formatCurrency(row.expense)}</td>}
+              {!isEmployee && (
+                <td className="py-3 px-4 text-right font-mono text-red-600">
+                  {row.shifts > 0 ? formatCurrency(row.expense) : (
+                    <span className="text-slate-500" aria-label="No linked shifts">—</span>
+                  )}
+                </td>
+              )}
               {isSupervisor && (
                 <td
                   className={`py-3 px-4 text-right font-mono font-bold ${
