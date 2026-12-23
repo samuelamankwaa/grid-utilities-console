@@ -1,6 +1,6 @@
 import { createSelector } from '@reduxjs/toolkit';
 import { RootState } from './store';
-import { buildLaborCalcContext, computeLaborEntryCost } from '../utils/laborCost';
+import { buildLaborCalcContext, computeLaborEntryCost, normalizeEmployeeDisplayName, normalizeEmployeeKey } from '../utils/laborCost';
 import { getWorkOrderReportingDate, parseExcelDate } from '../utils/helpers';
 import type { LaborEntry, WorkOrder } from '../types/schemas';
 import type { FiltersState } from './filtersSlice';
@@ -20,15 +20,27 @@ export const selectLaborCalcContext = createSelector(
   buildLaborCalcContext
 );
 
+const unassignedForeman = 'Unassigned Foreman';
+
+const foremanAliases = new Map([
+  ['tyler poldervart', 'Tyler Poldevart'],
+  ['robert renteria', 'Robert "RJ" Renteria'],
+]);
+
+export const getForemanDisplayName = (name: string) =>
+  foremanAliases.get(normalizeEmployeeKey(name)) ?? normalizeEmployeeDisplayName(name);
+
+export const getForemanKey = (name: string) => normalizeEmployeeKey(getForemanDisplayName(name));
+
 export const getWorkOrderCrew = (workOrder?: WorkOrder) => ({
   generalForeman: workOrder?.general_foreman || 'Unassigned GF',
-  foreman: workOrder?.foreman || 'Unassigned Foreman',
+  foreman: workOrder?.foreman || unassignedForeman,
 });
 
-export const matchesWorkOrderScope = (filters: FiltersState, workOrderNumber: string, workOrder?: WorkOrder) => {
+export const matchesWorkOrderScope = (filters: FiltersState, workOrderNumber: string, workOrder?: WorkOrder, shiftForeman?: string) => {
   const { generalForeman, foreman } = getWorkOrderCrew(workOrder);
   return (filters.generalForeman === 'All crews' || filters.generalForeman === generalForeman)
-    && (filters.foreman.length === 0 || filters.foreman.includes(foreman))
+    && (filters.foreman.length === 0 || filters.foreman.includes(shiftForeman ?? foreman))
     && (filters.workOrderNumbers.length === 0 || filters.workOrderNumbers.includes(workOrderNumber))
     && (filters.area === 'All areas' || filters.area === workOrder?.area);
 };
@@ -41,11 +53,52 @@ export const matchesReportDates = (filters: FiltersState, date: string | null) =
 
 const getShiftDate = (entry: LaborEntry) => parseExcelDate(entry.shift_date) ?? parseExcelDate(entry.start_date);
 
+export const selectShiftForemanAssignments = createSelector(
+  [selectLaborEntries, selectLaborCalcContext],
+  (entries, { woMap }) => {
+    const missingCrewKeys = new Map<LaborEntry, string>();
+    const candidates = new Map<string, string | null>();
+    for (const entry of entries) {
+      const number = entry.work_order_number.trim();
+      const workOrder = woMap.get(number);
+      if (!workOrder || !/^\d+$/.test(number) || getWorkOrderCrew(workOrder).foreman !== unassignedForeman) continue;
+      const date = getShiftDate(entry);
+      if (!date) continue;
+      const key = JSON.stringify([number, date]);
+      missingCrewKeys.set(entry, key);
+      if (entry.source_position?.trim().toLowerCase() !== 'foreman') continue;
+
+      const name = getForemanDisplayName(entry.employee_name);
+      if (!name || name === 'Field Employee') continue;
+      const candidate = candidates.get(key);
+      if (candidate === undefined) candidates.set(key, name);
+      else if (candidate !== null && getForemanKey(candidate) !== getForemanKey(name)) candidates.set(key, null);
+    }
+
+    const foremen = new Map<LaborEntry, string>();
+    for (const [entry, key] of missingCrewKeys) {
+      const foreman = candidates.get(key);
+      if (foreman) foremen.set(entry, foreman);
+    }
+    return foremen;
+  }
+);
+
+export const selectShiftCrew = createSelector(
+  [selectLaborCalcContext, selectShiftForemanAssignments],
+  ({ woMap }, assignments) => (entry: LaborEntry) => {
+    const workOrder = woMap.get(entry.work_order_number.trim());
+    const { generalForeman, foreman } = getWorkOrderCrew(workOrder);
+    return { workOrder, generalForeman, foreman: assignments.get(entry) ?? foreman };
+  }
+);
+
 export const selectFilteredLaborEntries = createSelector(
-  [selectLaborEntries, selectLaborCalcContext, (state: RootState) => state.filters],
-  (entries, { woMap }, filters) => entries.filter((entry) => {
+  [selectLaborEntries, selectShiftCrew, (state: RootState) => state.filters],
+  (entries, getShiftCrew, filters) => entries.filter((entry) => {
     const number = entry.work_order_number.trim();
-    if (!matchesWorkOrderScope(filters, number, woMap.get(number))) return false;
+    const { workOrder, foreman } = getShiftCrew(entry);
+    if (!matchesWorkOrderScope(filters, number, workOrder, foreman)) return false;
 
     return matchesReportDates(filters, getShiftDate(entry));
   })
@@ -87,8 +140,8 @@ export const selectDashboardActivity = createSelector(
 );
 
 export const selectDashboardLabor = createSelector(
-  [selectDashboardActivity, selectLaborCalcContext],
-  ({ labor }, ctx) => labor.map((entry) => ({
+  [selectFilteredLaborEntries, selectLaborCalcContext],
+  (labor, ctx) => labor.map((entry) => ({
     entry,
     cost: computeLaborEntryCost(entry, ctx).totalCost,
   })),

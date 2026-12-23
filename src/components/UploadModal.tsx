@@ -121,6 +121,7 @@ const normalizeTimesheetHeader = (header: string) => {
   const key = header.trim().replace(/^_/, '');
   const name = key.toLowerCase().replace(/[\s_-]+/g, ' ');
   if (name === 'worked hours' || name === 'hours worked') return 'worked_hours_raw';
+  if (name === 'position' || name === 'source position') return 'source_position';
   return TIMESHEET_HEADER_MAP[key] ?? key;
 };
 
@@ -371,6 +372,9 @@ export const UploadModal: React.FC<UploadModalProps> = ({ onClose }) => {
 
           normalizedRow['work_order_number'] = String(rawWo).trim();
           normalizedRow['employee_name'] = fullName;
+          if ('source_position' in normalizedRow) {
+            normalizedRow['source_position'] = String(normalizedRow['source_position'] ?? '').trim();
+          }
           normalizedRow['shift_hours'] = shiftHours;
           normalizedRow['hourly_rate'] = hourlyRate;
           normalizedRow['ot_hours'] = otHours;

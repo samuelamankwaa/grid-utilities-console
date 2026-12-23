@@ -2,6 +2,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { RootState } from '../store/store';
 import { setFilters } from '../store/filtersSlice';
+import { selectShiftCrew } from '../store/selectors';
 import { Settings2, ChevronDown, RefreshCw, Sparkles, X, Search, Hash } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { DatasetActionsModal } from './DatasetActionsModal';
@@ -13,6 +14,7 @@ export const Filters: React.FC<{ activeTab: 'dashboard' | 'timesheet' }> = ({ ac
   const dateLabel = activeTab === 'timesheet' ? 'Shift Date Range'
     : role === 'Employee' ? 'Work Order / Shift Date Range' : 'Invoice / Shift Date Range';
   const { workOrders, invoices, laborEntries } = useSelector((state: RootState) => state.db);
+  const getShiftCrew = useSelector(selectShiftCrew);
   const [isOpen, setIsOpen] = useState(false);
   const [isWoOpen, setIsWoOpen] = useState(false);
   const [showDatasetActions, setShowDatasetActions] = useState(false);
@@ -57,8 +59,12 @@ export const Filters: React.FC<{ activeTab: 'dashboard' | 'timesheet' }> = ({ ac
     if (filters.generalForeman === 'All crews') return [];
     const filteredWH = workOrders.filter((w) => w.general_foreman === filters.generalForeman);
     const sets = new Set(filteredWH.map((w) => w.foreman).filter(Boolean));
+    for (const entry of laborEntries) {
+      const { generalForeman, foreman } = getShiftCrew(entry);
+      if (generalForeman === filters.generalForeman) sets.add(foreman);
+    }
     return Array.from(sets);
-  }, [workOrders, filters.generalForeman]);
+  }, [workOrders, laborEntries, filters.generalForeman, getShiftCrew]);
 
   // List of all unique Work Order numbers, scoped by crew if selected
   const woList = useMemo(() => {
@@ -72,9 +78,9 @@ export const Filters: React.FC<{ activeTab: 'dashboard' | 'timesheet' }> = ({ ac
     laborEntries.forEach((e) => {
       if (e.work_order_number) {
         if (filters.generalForeman !== 'All crews' || filters.foreman.length > 0) {
-          const wo = workOrders.find((w) => w.work_order_number === e.work_order_number);
-          if (filters.generalForeman !== 'All crews' && wo?.general_foreman !== filters.generalForeman) return;
-          if (filters.foreman.length > 0 && (!wo?.foreman || !filters.foreman.includes(wo.foreman))) return;
+          const { generalForeman, foreman } = getShiftCrew(e);
+          if (filters.generalForeman !== 'All crews' && generalForeman !== filters.generalForeman) return;
+          if (filters.foreman.length > 0 && !filters.foreman.includes(foreman)) return;
         }
         sets.add(String(e.work_order_number).trim());
       }
@@ -86,7 +92,7 @@ export const Filters: React.FC<{ activeTab: 'dashboard' | 'timesheet' }> = ({ ac
       });
     }
     return Array.from(sets).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
-  }, [workOrders, invoices, laborEntries, filters.generalForeman, filters.foreman]);
+  }, [workOrders, invoices, laborEntries, filters.generalForeman, filters.foreman, getShiftCrew]);
 
   const filteredWoList = useMemo(() => {
     if (!woSearchQuery.trim()) return woList;

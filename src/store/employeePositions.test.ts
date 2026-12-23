@@ -145,6 +145,7 @@ describe('Scenario E: timesheet upload with a saved assignment', () => {
     const uploaded = {
       work_order_number: '100',
       employee_name: 'John Smith',
+      source_position: 'Foreman',
       shift_date: '2026-08-10',
       shift_hours: 10,
       hourly_rate: 53.72,
@@ -165,6 +166,7 @@ describe('Scenario E: timesheet upload with a saved assignment', () => {
     await store.dispatch(uploadTimesheetThunk([uploaded])).unwrap();
     const [rpcName, { entries: persisted }] = mock.rpc.mock.calls[0];
     expect(rpcName).toBe('import_connecteam_labor_entries');
+    expect(persisted[0].source_position).toBe('Foreman');
     expect(persisted[0].hourly_rate).toBe(53.72); // source rate kept for audit
     expect(persisted[0].line_labor_cost).toBe(829.82); // source cost: 429.76 + 161.16 + 238.90
 
