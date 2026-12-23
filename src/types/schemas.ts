@@ -67,6 +67,12 @@ export const WorkOrderSchema = z.object({
   created_at: z.string().optional(),
 });
 
+const fulcrumServerUpdatedAt = z.string().nullish().catch(undefined);
+
+export const WorkOrderUploadSchema = WorkOrderSchema.extend({
+  server_updated_at: fulcrumServerUpdatedAt,
+});
+
 export const InvoiceStatusEnum = z.enum([
   'Approved',
   'Unapproved',
@@ -99,6 +105,7 @@ export const InvoiceSchema = z.object({
 // Combine both for Joined Master validation
 export const MasterJoinedSchema = z.object({
   work_order_number: z.union([z.number(), z.string()]).transform((val) => val.toString().trim()),
+  server_updated_at: fulcrumServerUpdatedAt,
   status: z.any().transform((val) => normalizeWorkOrderStatus(val)).default('Work Pending'),
   general_foreman: z.any()
     .transform((val) => (!val || String(val).trim() === '' || String(val).trim().toLowerCase() === 'null') ? 'Unassigned GF' : String(val).trim())
@@ -192,6 +199,8 @@ export const EmployeePositionOverrideSchema = z.object({
 });
 
 export type WorkOrder = z.infer<typeof WorkOrderSchema>;
+export type WorkOrderUpload = z.infer<typeof WorkOrderUploadSchema>;
+export type MasterJoined = z.infer<typeof MasterJoinedSchema>;
 export type EmployeePositionOverride = z.infer<typeof EmployeePositionOverrideSchema>;
 export type Invoice = z.infer<typeof InvoiceSchema>;
 export type ExpenseOverride = z.infer<typeof ExpenseOverrideSchema>;

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { parseCSVAsync } from '../utils/parseCSV';
 import {
-  WorkOrderSchema,
+  WorkOrderUploadSchema,
   InvoiceSchema,
   MasterJoinedSchema,
   LaborEntrySchema,
@@ -183,7 +183,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({ onClose }) => {
 
       let schema: any;
       if (uploadType === 'work_orders') {
-        schema = WorkOrderSchema;
+        schema = WorkOrderUploadSchema;
       } else if (uploadType === 'invoices') {
         schema = InvoiceSchema;
       } else if (uploadType === 'timesheet') {
