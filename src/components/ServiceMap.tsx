@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { selectCrewMetrics } from '../store/crewMetricsSelectors';
+import { selectCrewPerformanceMetrics, type CrewMetrics } from '../store/crewMetricsSelectors';
 import { useSelector } from 'react-redux';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, LabelList, ReferenceLine } from 'recharts';
 import { motion } from 'framer-motion';
 
-type MarginRow = { name: string; margin: number; gf?: string };
+type MarginRow = Pick<CrewMetrics, 'key' | 'name' | 'margin' | 'gf'>;
 
 // $3,612,400 -> "$3.6M", 84,200 -> "$84k", -1,250 -> "-$1.3k"
 const formatCompactCurrency = (value: number): string => {
@@ -81,7 +81,7 @@ const MarginBarList: React.FC<{
               <Tooltip content={<MarginTooltip />} cursor={{ fill: '#f8fafc' }} />
               <Bar dataKey="margin" radius={[0, 4, 4, 0]} maxBarSize={20}>
                 {visible.map((entry) => (
-                  <Cell key={entry.name} fill={entry.margin >= 0 ? positiveColor : '#ef4444'} />
+                  <Cell key={entry.key} fill={entry.margin >= 0 ? positiveColor : '#ef4444'} />
                 ))}
                 <LabelList
                   dataKey="margin"
@@ -109,7 +109,7 @@ const MarginBarList: React.FC<{
 };
 
 export const ServiceMap: React.FC = () => {
-  const { gfs, foremen } = useSelector(selectCrewMetrics);
+  const { gfs, foremen } = useSelector(selectCrewPerformanceMetrics);
   const gfData = gfs.toSorted((a, b) => b.margin - a.margin);
   const foremanData = foremen.toSorted((a, b) => b.margin - a.margin);
 
